@@ -1,5 +1,5 @@
 @echo off
-rem Instalacja: tworzy środowisko .venv i instaluje zależności.
+rem Setup: creates the .venv environment, installs the dependencies and adds the desktop icon.
 chcp 65001 >nul
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
@@ -9,10 +9,10 @@ if not exist ".venv\Scripts\python.exe" (
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto :err
 ".venv\Scripts\python.exe" -m pdf_en --shortcut || goto :err
 echo.
-echo Gotowe. Na pulpicie jest ikona "PDF EN-PL": klik = wlacz, kolejny klik = wylacz.
+echo Done. The "PDF EN-PL" icon is on your desktop: click to start, click again to stop.
 pause
 exit /b 0
 :err
-echo Instalacja nie powiodla sie (czy Python 3.10+ jest w PATH?).
+echo Setup failed (is Python 3.10+ on PATH?).
 pause
 exit /b 1

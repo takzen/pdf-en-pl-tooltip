@@ -17,11 +17,11 @@ class IpaTest(unittest.TestCase):
         cases = {
             "D EY1 T AH0": "ˈdeɪtə",                  # data
             "TH ER1 OW0": "ˈθɝoʊ",                    # thorough
-            "K AE1 T": "kæt",                          # 1 sylaba: bez akcentu
+            "K AE1 T": "kæt",                          # one syllable: no stress mark
             "AH0 B AW1 T": "əˈbaʊt",                   # about
             "IH2 N F ER0 M EY1 SH AH0 N": "ˌɪnfɚˈmeɪʃən",  # information
-            "IH0 K S T R IY1 M": "ɪkˈstrim",           # extreme: nagłos "str"
-            "AH0 P L AY1": "əˈplaɪ",                    # apply: nagłos "pl"
+            "IH0 K S T R IY1 M": "ɪkˈstrim",           # extreme: onset "str"
+            "AH0 P L AY1": "əˈplaɪ",                    # apply: onset "pl"
             "K AA1 N T R AE2 K T": "ˈkɑnˌtrækt",       # contract
         }
         for arpa, ipa in cases.items():
@@ -78,7 +78,7 @@ class PickWordTest(unittest.TestCase):
         lines = [[OcrWord("The", 0, 0, 30, 20), OcrWord("quick", 40, 0, 50, 20)],
                  [OcrWord("fox", 0, 30, 30, 20)]]
         self.assertEqual(pick_word(lines, 60, 10, pad=3)[0].text, "quick")
-        self.assertEqual(pick_word(lines, 32, 10, pad=3)[0].text, "The")   # tuż obok
+        self.assertEqual(pick_word(lines, 32, 10, pad=3)[0].text, "The")   # just beside it
         self.assertEqual(pick_word(lines, 10, 40, pad=3)[0].text, "fox")
         self.assertIsNone(pick_word(lines, 200, 200, pad=3))
 

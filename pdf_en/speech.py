@@ -1,7 +1,7 @@
-"""Wymowa: neuronowe głosy Microsoft Edge (online, akcent US i UK) albo
-wbudowane głosy Windows (offline). Odtwarzanie przez MCI (winmm) w osobnym
-wątku; wygenerowane pliki są cache'owane na dysku, a dla świeżo pokazanego
-dymka generowane z wyprzedzeniem (klik "▶" gra od razu)."""
+"""Pronunciation: Microsoft Edge neural voices (online, US and UK accents) or the
+built-in Windows voices (offline). Playback goes through MCI (winmm) on its own
+thread; generated audio is cached on disk, and for a freshly shown popup it is
+generated ahead of time (so clicking "▶" plays immediately)."""
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +22,8 @@ _mci.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_voi
 _mci.restype = ctypes.c_uint
 
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "pdf_en_audio")
-EDGE_TIMEOUT = 6.0      # s; dłużej nie czekamy - przechodzimy na głos Windows
-EDGE_BACKOFF = 120.0    # s; po błędzie Edge tyle czasu używamy od razu Windows
+EDGE_TIMEOUT = 6.0      # s; after that we give up and use the Windows voice
+EDGE_BACKOFF = 120.0    # s; after an Edge failure, go straight to Windows for this long
 
 
 def _cache_path(*parts: str, ext: str) -> str:
@@ -42,7 +42,7 @@ class Speech:
         self._open = False
         threading.Thread(target=self._loop, daemon=True, name="speech").start()
 
-    # --- API (wywoływane z wątku UI) -------------------------------------
+    # --- API (called from the UI thread) ---------------------------------
     def say(self, text: str, accent: str = "us", slow: bool = False) -> None:
         self._q.put(("say", text, accent, slow))
 
@@ -50,7 +50,7 @@ class Speech:
         self._q.put(("stop",))
 
     def prefetch(self, text: str) -> None:
-        """Generuje w tle wymowę w domyślnym akcencie, bez odtwarzania."""
+        """Generates the default-accent pronunciation in the background, without playing it."""
         accent = self.cfg.get("accent", "us")
 
         def job():
@@ -61,11 +61,11 @@ class Speech:
 
         self._prefetch_pool.submit(job)
 
-    # --- wątek audio -----------------------------------------------------
+    # --- audio thread ----------------------------------------------------
     def _loop(self) -> None:
         while True:
             job = self._q.get()
-            while not self._q.empty():  # liczy się tylko ostatnie kliknięcie
+            while not self._q.empty():  # only the most recent click matters
                 job = self._q.get_nowait()
             try:
                 if job[0] == "stop":
@@ -73,7 +73,7 @@ class Speech:
                 else:
                     self._play(self._synthesize(*job[1:]))
             except Exception:  # noqa: BLE001
-                log.exception("Błąd odtwarzania")
+                log.exception("Playback error")
 
     def _synthesize(self, text: str, accent: str, slow: bool) -> str:
         engine = self.cfg.get("tts_engine", "auto")
@@ -84,11 +84,11 @@ class Speech:
                 if engine == "edge":
                     raise
                 self._edge_down_until = time.monotonic() + EDGE_BACKOFF
-                log.warning("Edge TTS niedostępny (%r) - używam głosu Windows", e)
+                log.warning("Edge TTS unavailable (%r) - using the Windows voice", e)
         return self._windows(text, accent, slow)
 
     def _edge(self, text: str, accent: str, slow: bool) -> str:
-        import edge_tts  # import leniwy: pakiet opcjonalny
+        import edge_tts  # lazy import: optional package
 
         voice = self.cfg.get("voice_uk" if accent == "uk" else "voice_us")
         rate = self.cfg.get("slow_rate", "-40%") if slow else "+0%"
@@ -114,7 +114,7 @@ class Speech:
         cand = [v for v in voices if v.language == want] or \
                [v for v in voices if v.language.startswith("en")]
         if not cand:
-            raise RuntimeError("Brak angielskiego głosu w Windows")
+            raise RuntimeError("No English voice installed in Windows")
         voice = next((v for v in cand if pref and pref in v.display_name.lower()), cand[0])
         rate = 0.6 if slow else 1.0
         path = _cache_path("win", voice.display_name, str(rate), text, ext="wav")
@@ -148,7 +148,7 @@ class Speech:
         self._close()
         err = _mci(f'open "{path}" type mpegvideo alias pdfen', None, 0, None)
         if err:
-            raise RuntimeError(f"MCI open błąd {err}: {path}")
+            raise RuntimeError(f"MCI open error {err}: {path}")
         self._open = True
         _mci("play pdfen", None, 0, None)
 

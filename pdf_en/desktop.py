@@ -1,5 +1,5 @@
-"""Integracja z pulpitem Windows: ikona aplikacji, skrót na pulpicie
-(włącz/wyłącz jednym kliknięciem), powiadomienie w rogu ekranu, autostart."""
+"""Windows desktop integration: the app icon, the desktop shortcut (one click turns
+the app on or off), the on/off message in the corner of the screen, autostart."""
 from __future__ import annotations
 
 import logging
@@ -22,9 +22,9 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "PDF_EN_PL_Tooltip"
 
 
-# --- ikona -------------------------------------------------------------------
+# --- icon --------------------------------------------------------------------
 def make_icon(size: int = 64):
-    """Niebieski kafelek z napisem EN / PL (ikona zasobnika i skrótu)."""
+    """A blue tile reading EN / PL (used for the tray icon and the shortcut)."""
     from PIL import Image, ImageDraw, ImageFont
 
     k = size / 64
@@ -47,9 +47,9 @@ def ensure_ico() -> str:
     return ICON_PATH
 
 
-# --- polecenie uruchomienia --------------------------------------------------
+# --- launch command ----------------------------------------------------------
 def launch_command(*args: str) -> tuple[str, str]:
-    """(program, argumenty) do uruchomienia aplikacji bez okna konsoli."""
+    """(program, arguments) that start the app without a console window."""
     extra = " ".join(args)
     if getattr(sys, "frozen", False):
         return sys.executable, extra
@@ -57,7 +57,7 @@ def launch_command(*args: str) -> tuple[str, str]:
     return pyw, f'"{os.path.join(PROJECT_DIR, "run.pyw")}" {extra}'.strip()
 
 
-# --- skrót na pulpicie -------------------------------------------------------
+# --- desktop shortcut --------------------------------------------------------
 _PS_SHORTCUT = r"""
 $d = [Environment]::GetFolderPath('Desktop')
 $p = Join-Path $d $env:PDFEN_NAME
@@ -73,7 +73,7 @@ Write-Output $p
 
 
 def create_desktop_shortcut() -> str:
-    """Tworzy/aktualizuje skrót "PDF EN-PL" na pulpicie; zwraca jego ścieżkę."""
+    """Creates/updates the "PDF EN-PL" desktop shortcut and returns its path."""
     target, args = launch_command()
     env = dict(os.environ, PDFEN_NAME=SHORTCUT_NAME, PDFEN_TARGET=target, PDFEN_ARGS=args,
                PDFEN_WD=PROJECT_DIR, PDFEN_ICON=ensure_ico())
@@ -81,7 +81,7 @@ def create_desktop_shortcut() -> str:
                        env=env, capture_output=True, text=True, timeout=30,
                        creationflags=subprocess.CREATE_NO_WINDOW)
     if r.returncode != 0:
-        raise RuntimeError(r.stderr.strip() or "nie udało się utworzyć skrótu")
+        raise RuntimeError(r.stderr.strip() or "could not create the shortcut")
     return r.stdout.strip()
 
 
@@ -98,7 +98,7 @@ def autostart_enabled() -> bool:
 def set_autostart(on: bool) -> None:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
         if on:
-            # --start: przy logowaniu tylko uruchamia (nigdy nie wyłącza)
+            # --start: at logon it only starts the app (never stops it)
             target, args = launch_command("--start", "--quiet")
             winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, f'"{target}" {args}')
         else:
@@ -108,7 +108,7 @@ def set_autostart(on: bool) -> None:
                 pass
 
 
-# --- powiadomienie w rogu ekranu ---------------------------------------------
+# --- on/off message in the corner of the screen ------------------------------
 TOAST_THEMES = {
     "light": dict(bg="#FFFFFF", border="#C4CBD3", fg="#1F2328", muted="#656D76"),
     "dark": dict(bg="#1F2329", border="#3B424C", fg="#E6EDF3", muted="#9AA3AD"),
@@ -117,7 +117,8 @@ TOAST_THEMES = {
 
 def show_toast(root: tk.Misc, on: bool, theme: str = "light", duration_ms: int = 2200,
                on_done=None) -> None:
-    """Krótki komunikat "Włączony"/"Wyłączony" nad zegarem, bez kradzieży fokusu."""
+    """A short "on"/"off" message above the clock that doesn't steal focus.
+    (The message text is Polish: that is the app's UI language.)"""
     t = TOAST_THEMES.get(theme, TOAST_THEMES["light"])
     top = tk.Toplevel(root)
     top.overrideredirect(True)

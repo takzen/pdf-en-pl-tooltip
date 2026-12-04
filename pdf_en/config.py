@@ -1,4 +1,4 @@
-"""Ustawienia w %APPDATA%\\pdf_en\\config.json (zmieniane też z menu w zasobniku)."""
+"""Settings stored in %APPDATA%\\pdf_en\\config.json (also changed from the tray menu)."""
 from __future__ import annotations
 
 import json
@@ -13,25 +13,25 @@ CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 
 DEFAULTS: dict = {
     "enabled": True,
-    # tłumaczenie po najechaniu: "auto" (kursor zatrzymany), "ctrl" (z wciśniętym Ctrl), "off"
+    # translate on hover: "auto" (cursor at rest), "ctrl" (while Ctrl is held), "off"
     "hover_mode": "auto",
     "hover_delay_ms": 700,
-    "selection": True,               # tłumaczenie zaznaczonego tekstu
-    "all_apps": False,               # False = tylko programy z listy poniżej
+    "selection": True,               # translate the selected text
+    "all_apps": False,               # False = only the programs listed below
     "target_processes": ["pdfxcview.exe", "pdfxedit.exe"],
     "translator": "google",          # google | deepl | mymemory
     "deepl_api_key": "",
-    "tts_engine": "auto",            # auto (Edge, a offline Windows) | edge | windows
-    "accent": "us",                  # domyślny akcent dla "wolno" i autoodczytu
+    "tts_engine": "auto",            # auto (Edge, Windows when offline) | edge | windows
+    "accent": "us",                  # default accent for "slow" and auto-speak
     "voice_us": "en-US-AriaNeural",
     "voice_uk": "en-GB-SoniaNeural",
-    "windows_voice": "",             # fragment nazwy, np. "Zira"
+    "windows_voice": "",             # part of a voice name, e.g. "Zira"
     "slow_rate": "-40%",
-    "auto_speak": False,             # czytaj automatycznie po pokazaniu dymka
-    "restore_clipboard": True,       # przywróć schowek po skopiowaniu zaznaczenia
+    "auto_speak": False,             # read aloud as soon as the popup appears
+    "restore_clipboard": True,       # restore the clipboard after copying a selection
     "max_selection_chars": 1500,
     "max_ipa_words": 25,
-    "online_dictionary": True,       # IPA brytyjska z dictionaryapi.dev
+    "online_dictionary": True,       # British IPA from dictionaryapi.dev
     "theme": "light",                # light | dark
     "font_size": 11,
 }
@@ -52,11 +52,11 @@ class Config:
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
-            log.exception("Uszkodzony %s - używam domyślnych", CONFIG_PATH)
-            return  # nie nadpisujemy pliku, który użytkownik właśnie poprawia
+            log.exception("Invalid %s - using the defaults", CONFIG_PATH)
+            return  # don't overwrite a file the user is in the middle of fixing
         with self._lock:
             self._data = data
-        self.save()  # dopisuje nowe klucze, żeby było co edytować
+        self.save()  # writes out any new keys so they can be edited
 
     def get(self, key: str, default=None):
         with self._lock:

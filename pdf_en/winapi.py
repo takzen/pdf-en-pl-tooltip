@@ -1,5 +1,5 @@
-"""Cienka warstwa ctypes nad WinAPI: kursor, okna/procesy, DPI, monitory,
-zrzut fragmentu ekranu, wysyłanie Ctrl+C i schowek (z zapisem/odtworzeniem).
+"""A thin ctypes layer over the Win32 API: cursor, windows/processes, DPI, monitors,
+screen capture, sending Ctrl+C and the clipboard (with save/restore).
 """
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 try:
     shcore = ctypes.WinDLL("shcore")
-except OSError:  # starsze Windows
+except OSError:  # older Windows versions
     shcore = None
 
-# --- sygnatury (ważne na 64 bit: uchwyty to wskaźniki) ----------------------
+# --- signatures (they matter on 64-bit: handles are pointers) ----------------
 user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
 user32.WindowFromPoint.argtypes = [wt.POINT]
 user32.WindowFromPoint.restype = wt.HWND
@@ -111,9 +111,9 @@ class MONITORINFO(ctypes.Structure):
 user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(MONITORINFO)]
 
 
-# --- proces / DPI ------------------------------------------------------------
+# --- process / DPI -----------------------------------------------------------
 def set_dpi_aware() -> None:
-    """Współrzędne kursora, zrzutów i okien Tk w fizycznych pikselach."""
+    """Makes cursor, capture and Tk window coordinates use physical pixels."""
     try:
         user32.SetProcessDpiAwarenessContext.argtypes = [wt.HANDLE]
         if user32.SetProcessDpiAwarenessContext(wt.HANDLE(-4)):  # PER_MONITOR_AWARE_V2
@@ -130,7 +130,7 @@ def set_dpi_aware() -> None:
 
 
 def single_instance(name: str) -> bool:
-    """True, jeśli to jedyna działająca instancja (uchwyt mutexu trzymamy do końca)."""
+    """True if this is the only running instance (the mutex handle is kept until exit)."""
     global _mutex
     _mutex = kernel32.CreateMutexW(None, False, name)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
@@ -140,7 +140,7 @@ _mutex = None
 
 
 def instance_running(name: str) -> bool:
-    """Czy istnieje mutex innej instancji (bez tworzenia go)."""
+    """Whether another instance's mutex exists (without creating it)."""
     h = kernel32.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE
     if h:
         kernel32.CloseHandle(h)
@@ -149,7 +149,7 @@ def instance_running(name: str) -> bool:
 
 
 class NamedEvent:
-    """Zdarzenie widoczne między procesami (np. "zakończ się" dla działającej instancji)."""
+    """An event visible across processes (e.g. "please quit" for the running instance)."""
 
     def __init__(self, name: str) -> None:
         self.handle = kernel32.CreateEventW(None, True, False, name)  # manual-reset
@@ -164,7 +164,7 @@ class NamedEvent:
         return kernel32.WaitForSingleObject(self.handle, timeout_ms) == 0
 
 
-# --- kursor, klawisze, okna --------------------------------------------------
+# --- cursor, keys, windows ---------------------------------------------------
 def cursor_pos() -> tuple[int, int]:
     p = wt.POINT()
     user32.GetCursorPos(ctypes.byref(p))
@@ -196,7 +196,7 @@ _pid_names: dict[int, str] = {}
 
 
 def window_process(hwnd) -> str:
-    """Nazwa pliku exe właściciela okna, małymi literami (np. 'pdfxcview.exe')."""
+    """Executable name of the window's owner, lower-cased (e.g. 'pdfxcview.exe')."""
     if not hwnd:
         return ""
     pid = wt.DWORD()
@@ -220,9 +220,9 @@ def window_process(hwnd) -> str:
     return name
 
 
-# --- monitory ----------------------------------------------------------------
+# --- monitors ----------------------------------------------------------------
 def monitor_scale(x: int, y: int) -> float:
-    """Skala DPI monitora pod punktem (1.0 = 96 DPI)."""
+    """DPI scale of the monitor under the point (1.0 = 96 DPI)."""
     if shcore is None:
         return 1.0
     mon = user32.MonitorFromPoint(wt.POINT(x, y), 2)  # MONITOR_DEFAULTTONEAREST
@@ -236,7 +236,7 @@ def monitor_scale(x: int, y: int) -> float:
 
 
 def work_area(x: int, y: int) -> tuple[int, int, int, int]:
-    """Obszar roboczy (bez paska zadań) monitora pod punktem: left, top, right, bottom."""
+    """Work area (excluding the taskbar) of the monitor under the point: left, top, right, bottom."""
     mon = user32.MonitorFromPoint(wt.POINT(x, y), 2)
     mi = MONITORINFO()
     mi.cbSize = ctypes.sizeof(MONITORINFO)
@@ -259,7 +259,7 @@ def virtual_screen() -> tuple[int, int, int, int]:
     return left, top, left + user32.GetSystemMetrics(78), top + user32.GetSystemMetrics(79)
 
 
-# --- zrzut ekranu ------------------------------------------------------------
+# --- screen capture ----------------------------------------------------------
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
                 ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
@@ -269,7 +269,7 @@ class BITMAPINFOHEADER(ctypes.Structure):
 
 
 def capture(left: int, top: int, width: int, height: int) -> Image.Image:
-    """Zrzut prostokąta ekranu (fizyczne piksele, współrzędne ekranowe)."""
+    """Captures a rectangle of the screen (physical pixels, screen coordinates)."""
     hdc = user32.GetDC(None)
     mem = gdi32.CreateCompatibleDC(hdc)
     bmp = gdi32.CreateCompatibleBitmap(hdc, width, height)
@@ -288,10 +288,10 @@ def capture(left: int, top: int, width: int, height: int) -> Image.Image:
     return Image.frombuffer("RGB", (width, height), buf.raw, "raw", "BGRX", 0, 1)
 
 
-# --- okno dymka: bez aktywacji ----------------------------------------------
+# --- popup window: never activated -------------------------------------------
 def make_noactivate(tk_window_id: int) -> int:
-    """Dymek nie zabiera fokusu PDF-XChange (zaznaczenie zostaje), nie ma go
-    na pasku zadań; w Windows 11 dostaje zaokrąglone rogi."""
+    """The popup never takes focus from PDF-XChange (so the selection stays), has no
+    taskbar button, and gets rounded corners on Windows 11."""
     hwnd = user32.GetParent(tk_window_id) or tk_window_id
     ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE
     ex |= 0x08000000 | 0x00000080 | 0x00000008  # NOACTIVATE | TOOLWINDOW | TOPMOST
@@ -310,7 +310,7 @@ def place_noactivate(hwnd: int, x: int, y: int, w: int, h: int) -> None:
     user32.SetWindowPos(hwnd, wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
 
 
-# --- klawiatura --------------------------------------------------------------
+# --- keyboard ----------------------------------------------------------------
 def send_ctrl_c() -> None:
     KEYUP = 0x0002
     user32.keybd_event(VK_CONTROL, 0x1D, 0, 0)
@@ -319,13 +319,13 @@ def send_ctrl_c() -> None:
     user32.keybd_event(VK_CONTROL, 0x1D, KEYUP, 0)
 
 
-# --- schowek -----------------------------------------------------------------
-# Formaty będące uchwytami GDI, a nie pamięcią globalną: nie kopiujemy ich bajtów.
+# --- clipboard ---------------------------------------------------------------
+# Formats that are GDI handles rather than global memory: their bytes are not copied.
 _GDI_FORMATS = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E}
 
 
 class Clipboard:
-    """Operacje na schowku. Używać z jednego wątku (ma własne ukryte okno)."""
+    """Clipboard operations. Use from a single thread (it owns a hidden window)."""
 
     def __init__(self) -> None:
         self._hwnd = None
@@ -398,8 +398,8 @@ class Clipboard:
             user32.CloseClipboard()
 
     def copy_selection(self, restore: bool = True, timeout: float = 0.6) -> str | None:
-        """Wysyła Ctrl+C do aktywnego okna i zwraca skopiowany tekst.
-        Gdy nic nie zostało skopiowane (np. brak zaznaczenia) zwraca None."""
+        """Sends Ctrl+C to the active window and returns the copied text.
+        Returns None if nothing was copied (e.g. there is no selection)."""
         saved = self.snapshot() if restore else None
         seq = self.sequence()
         send_ctrl_c()
@@ -408,7 +408,7 @@ class Clipboard:
             time.sleep(0.01)
         if self.sequence() == seq:
             return None
-        time.sleep(0.03)  # aplikacja może dokładać kolejne formaty
+        time.sleep(0.03)  # the program may still be adding more formats
         text = self.get_text()
         if restore and saved is not None:
             self.restore(saved)

@@ -1,5 +1,5 @@
-"""Słowo pod kursorem: zrzut fragmentu ekranu + wbudowany OCR Windows
-(Windows.Media.Ocr). Działa z każdym programem, także ze skanami PDF."""
+"""The word under the cursor: a small screen capture + the built-in Windows OCR
+(Windows.Media.Ocr). Works with any program, including scanned PDFs."""
 from __future__ import annotations
 
 import asyncio
@@ -32,9 +32,9 @@ class OcrWord:
 
 @dataclass
 class HoverHit:
-    word: str                         # słowo oczyszczone z interpunkcji
-    rect: tuple[int, int, int, int]   # left, top, right, bottom (ekran)
-    line: str                         # cała linia (kontekst)
+    word: str                         # the word with surrounding punctuation removed
+    rect: tuple[int, int, int, int]   # left, top, right, bottom (screen coordinates)
+    line: str                         # the whole line (context)
 
 
 def clean_word(raw: str) -> str | None:
@@ -46,8 +46,8 @@ def clean_word(raw: str) -> str | None:
 
 
 def pick_word(lines: list[list[OcrWord]], px: float, py: float, pad: float):
-    """Zwraca (słowo, linia) zawierające punkt; przy braku trafienia: najbliższe
-    słowo w promieniu `pad` (kursor tuż obok litery)."""
+    """Returns (word, line) containing the point; if nothing contains it, the nearest
+    word within `pad` (the cursor resting just beside a letter)."""
     best = None
     for words in lines:
         for wd in words:
@@ -67,10 +67,10 @@ class Ocr:
         try:
             eng = OcrEngine.try_create_from_language(Language(language))
         except Exception:  # noqa: BLE001
-            log.exception("OCR %s niedostępny", language)
+            log.exception("OCR language %s is not available", language)
         self.engine = eng or OcrEngine.try_create_from_user_profile_languages()
         if self.engine is None:
-            raise RuntimeError("Brak silnika OCR Windows (doinstaluj pakiet języka angielskiego)")
+            raise RuntimeError("No Windows OCR engine (install the English language pack)")
 
     def recognize(self, img: Image.Image) -> list[list[OcrWord]]:
         data = img.convert("RGBA").tobytes("raw", "BGRA")
@@ -94,15 +94,15 @@ class Ocr:
         return out
 
     def word_at(self, x: int, y: int) -> HoverHit | None:
-        """OCR fragmentu ekranu wokół (x, y) i wybór słowa pod kursorem."""
+        """Runs OCR on the screen area around (x, y) and picks the word under the cursor."""
         scale = winapi.monitor_scale(x, y)
         w, h = int(640 * scale), int(110 * scale)
         vl, vt, vr, vb = winapi.virtual_screen()
         left = max(vl, min(x - w // 2, vr - w))
         top = max(vt, min(y - h // 2, vb - h))
         img = winapi.capture(left, top, w, h)
-        # OCR Windows najlepiej czyta tekst o wysokości ~20-40 px: drobny druk
-        # z PDF powiększamy.
+        # Windows OCR reads text best at about 20-40 px tall, so small PDF print
+        # is scaled up first.
         factor = 2.0 if scale < 1.75 else 1.5
         big = img.resize((int(w * factor), int(h * factor)), Image.LANCZOS)
         lines = self.recognize(big)

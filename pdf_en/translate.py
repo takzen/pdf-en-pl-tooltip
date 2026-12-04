@@ -1,10 +1,10 @@
-"""Tłumaczenie EN -> PL.
+"""English -> Polish translation.
 
-* google   - darmowy endpoint Google Translate (bez klucza); dla pojedynczych
-             słów zwraca też alternatywy według części mowy;
-* deepl    - DeepL API (wymaga klucza; darmowy plan: 500 tys. znaków/mies.);
-             alternatywy słownikowe i tak dociągane są z Google;
-* mymemory - zapasowy, darmowy (limit dzienny).
+* google   - the free Google Translate endpoint (no key); for single words it also
+             returns alternatives grouped by part of speech;
+* deepl    - the DeepL API (needs a key; free plan: 500k characters/month);
+             dictionary alternatives still come from Google;
+* mymemory - a free fallback (with a daily limit).
 """
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import requests
 
 log = logging.getLogger(__name__)
 
+# Polish part-of-speech abbreviations shown in the popup.
 POS_PL = {
     "noun": "rzecz.", "verb": "czas.", "adjective": "przym.", "adverb": "przysł.",
     "preposition": "przyim.", "pronoun": "zaim.", "conjunction": "spójn.",
@@ -35,9 +36,9 @@ class Translation:
 
 
 def clean_selection(text: str) -> str:
-    """Tekst skopiowany z PDF: łączy przeniesienia wyrazów i łamania linii."""
+    """Text copied from a PDF: joins hyphenated words and broken lines."""
     t = text.replace("\r\n", "\n").replace("\r", "\n").replace("­", "")
-    t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)       # przeniesienie: "transla-\ntion"
+    t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)       # hyphenation: "transla-\ntion"
     t = re.sub(r"\s*\n\s*", " ", t)
     t = re.sub(r"[ \t ]+", " ", t)
     return t.strip()
@@ -66,18 +67,18 @@ class Translator:
                 result = getattr(self, f"_{p}")(text)
                 if result and result.text:
                     break
-            except Exception as e:  # noqa: BLE001 - przechodzimy do zapasowego
+            except Exception as e:  # noqa: BLE001 - fall through to the next provider
                 last_err = e
-                log.warning("Tłumacz %s zawiódł: %s", p, e)
+                log.warning("Translator %s failed: %s", p, e)
         if not result or not result.text:
-            raise RuntimeError(f"Brak tłumaczenia ({last_err})")
+            raise RuntimeError(f"no translation ({last_err})")
         with self._lock:
             self._cache[key] = result
             if len(self._cache) > 1000:
                 self._cache.popitem(last=False)
         return result
 
-    # --- dostawcy --------------------------------------------------------
+    # --- providers -------------------------------------------------------
     def _google(self, text: str) -> Translation:
         params = [("client", "gtx"), ("sl", "en"), ("tl", "pl"), ("dt", "t"), ("dt", "bd"),
                   ("dj", "1"), ("q", text)]
@@ -89,7 +90,7 @@ class Translator:
     def _deepl(self, text: str) -> Translation:
         key = (self.cfg.get("deepl_api_key") or "").strip()
         if not key:
-            raise RuntimeError("brak klucza DeepL w ustawieniach")
+            raise RuntimeError("no DeepL API key in the settings")
         host = "api-free.deepl.com" if key.endswith(":fx") else "api.deepl.com"
         r = self._s.post(f"https://{host}/v2/translate",
                          headers={"Authorization": f"DeepL-Auth-Key {key}"},
@@ -97,7 +98,7 @@ class Translator:
                          timeout=10)
         r.raise_for_status()
         tr = Translation(r.json()["translations"][0]["text"], provider="DeepL")
-        if len(text.split()) <= 3:  # słownikowe alternatywy z Google
+        if len(text.split()) <= 3:  # dictionary alternatives from Google
             try:
                 tr.alternatives = self._google(text).alternatives
             except Exception:  # noqa: BLE001

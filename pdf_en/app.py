@@ -1,5 +1,5 @@
-"""Główna aplikacja: śledzi mysz nad PDF-XChange, pobiera tekst (zaznaczenie
-przez Ctrl+C albo słowo pod kursorem przez OCR) i pokazuje dymek."""
+"""Main application: watches the mouse over PDF-XChange, grabs the text (the selection
+via Ctrl+C, or the word under the cursor via OCR) and shows the popup."""
 from __future__ import annotations
 
 import logging
@@ -35,7 +35,7 @@ class App:
         self.root.withdraw()
         self.root.title("PDF EN→PL")
         self.root.report_callback_exception = (
-            lambda *exc: log.error("Błąd w UI", exc_info=exc))
+            lambda *exc: log.error("UI error", exc_info=exc))
         self.q: queue.Queue = queue.Queue()
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="work")
         self.clip_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip")
@@ -49,45 +49,45 @@ class App:
             from .ocr import Ocr
             self.ocr = Ocr("en-US")
         except Exception:  # noqa: BLE001
-            log.exception("OCR niedostępny - działa tylko tłumaczenie zaznaczenia")
+            log.exception("OCR unavailable - only selection translation will work")
         self.req = 0
         self.selection_pending = False
-        self.synthetic_until = 0.0  # ignoruj własne Ctrl+C w trybie hover=ctrl
+        self.synthetic_until = 0.0  # ignore our own Ctrl+C in hover=ctrl mode
         self.monitor = InputMonitor(self)
         self.tray = Tray(self)
 
-    # --- pętla -----------------------------------------------------------
+    # --- main loop -------------------------------------------------------
     def run(self) -> None:
         self.monitor.start()
         self.tray.start()
         self.pool.submit(self._warm_up)
         if self.quit_event is not None:
-            self.quit_event.reset()  # stary sygnał nie może zamknąć nowej instancji
+            self.quit_event.reset()  # a stale signal must not close a fresh instance
             threading.Thread(target=self._wait_for_quit, daemon=True, name="quit").start()
         if desktop.autostart_enabled():
-            desktop.set_autostart(True)  # odśwież polecenie po aktualizacji/przeniesieniu
+            desktop.set_autostart(True)  # refresh the command after an update/move
         if self.show_toast:
             self.root.after(300, lambda: desktop.show_toast(
                 self.root, True, self.cfg.get("theme", "light")))
         self.root.after(30, self._pump)
-        log.info("Start. Ustawienia: %s", CONFIG_PATH)
+        log.info("Started. Settings: %s", CONFIG_PATH)
         self.root.mainloop()
-        self.tray.stop()  # bez tego w zasobniku zostaje "martwa" ikona
+        self.tray.stop()  # otherwise a "dead" icon stays in the tray
 
     def _wait_for_quit(self) -> None:
-        """Kliknięcie ikony na pulpicie, gdy aplikacja działa, ustawia to zdarzenie."""
+        """Clicking the desktop icon while the app is running sets this event."""
         if self.quit_event.wait():
-            log.info("Sygnał zamknięcia z drugiej instancji")
+            log.info("Quit signal received from another instance")
             self.post("quit")
 
     def _warm_up(self) -> None:
-        """Otwiera połączenia HTTPS zawczasu: pierwszy dymek nie czeka na DNS/TLS."""
+        """Opens HTTPS connections up front, so the first popup doesn't wait for DNS/TLS."""
         try:
             self.translator.translate("hello")
             if self.cfg.get("online_dictionary", True):
                 self.phon.online("hello")
         except Exception as e:  # noqa: BLE001
-            log.warning("Brak połączenia z tłumaczem przy starcie: %s", e)
+            log.warning("No connection to the translator at startup: %s", e)
 
     def post(self, kind: str, *args) -> None:
         self.q.put((kind, args))
@@ -100,7 +100,7 @@ class App:
         except queue.Empty:
             pass
         except Exception:  # noqa: BLE001
-            log.exception("Błąd obsługi zdarzenia")
+            log.exception("Event handler error")
         self._auto_hide()
         self.root.after(30, self._pump)
 
@@ -119,12 +119,12 @@ class App:
             if not p.contains(x, y, int(6 * s)) and not (l - m <= x <= r + m and t - m <= y <= b + m):
                 p.hide()
         elif p.mode == "selection":
-            # przełączenie na inny program (Alt+Tab itp.) chowa dymek zaznaczenia
+            # switching to another program (Alt+Tab etc.) hides the selection popup
             fg = winapi.foreground_window()
             if fg and fg != p.hwnd and not self.cfg.is_target(winapi.window_process(fg)):
                 p.hide()
 
-    # --- zdarzenia z monitora myszy --------------------------------------
+    # --- events from the mouse monitor -----------------------------------
     def _on_escape(self) -> None:
         if self.popup.visible:
             self.popup.hide()
@@ -154,7 +154,7 @@ class App:
         x, y = winapi.cursor_pos()
         l, t, r, b = hit.rect
         if not (l - 12 <= x <= r + 12 and t - 12 <= y <= b + 12):
-            return  # kursor już gdzie indziej
+            return  # the cursor has already moved elsewhere
         p = self.popup
         if p.visible and p.mode == "hover" and p.state and p.state.text == hit.word \
                 and p.geo.anchor == hit.rect:
@@ -169,10 +169,10 @@ class App:
         restore = bool(self.cfg.get("restore_clipboard", True))
 
         def job():
-            time.sleep(0.12)  # niech program dokończy zaznaczanie (np. dwuklik)
+            time.sleep(0.12)  # let the program finish selecting (e.g. a double-click)
             t0 = time.monotonic()
             while winapi.any_modifier_down() and time.monotonic() - t0 < 1.5:
-                time.sleep(0.02)  # Shift+klik: czekamy na puszczenie klawisza
+                time.sleep(0.02)  # Shift+click: wait for the key to be released
             if winapi.any_modifier_down() or req != self.req:
                 return None
             fg = winapi.foreground_window()
@@ -191,13 +191,13 @@ class App:
         self.selection_pending = False
         if req != self.req or not text or isinstance(text, Exception):
             if isinstance(text, Exception):
-                log.warning("Kopiowanie zaznaczenia: %s", text)
+                log.warning("Copying the selection failed: %s", text)
             return
         text = clean_selection(text)
         if not WORD_RE.search(text):
             return
         if WORD_RE.fullmatch(text) and text[0].islower() and not text.islower():
-            text = text.lower()  # PDF-XChange potrafi skopiować np. "methOdology"
+            text = text.lower()  # PDF-XChange sometimes copies e.g. "methOdology"
         limit = int(self.cfg.get("max_selection_chars", 1500))
         if len(text) > limit:
             text = text[:limit].rsplit(" ", 1)[0] + " …"
@@ -207,7 +207,7 @@ class App:
         anchor = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2) + int(10 * s))
         self._show(text, anchor, "selection", req)
 
-    # --- wyszukiwanie i wyniki -------------------------------------------
+    # --- lookups and results ---------------------------------------------
     def _show(self, text: str, anchor, mode: str, req: int) -> None:
         is_word = bool(WORD_RE.fullmatch(text)) and len(text) <= 45
         state = PopupState(text=text, is_word=is_word)
@@ -219,13 +219,13 @@ class App:
         if self.cfg.get("auto_speak"):
             self.speak(self.cfg.get("accent", "us"), False)
         elif len(text) <= 200:
-            self.speech.prefetch(text)  # klik "▶" zagra od razu
+            self.speech.prefetch(text)  # so that clicking "▶" plays immediately
 
     def _phonetics_job(self, text: str, is_word: bool):
         offline = self.phon.ipa_text(text, int(self.cfg.get("max_ipa_words", 25)))
         online = None
         if is_word and self.cfg.get("online_dictionary", True):
-            online = self.phon.online(text)  # None => zostaje IPA offline
+            online = self.phon.online(text)  # None => the offline IPA is used
         return offline, online
 
     def _on_translation(self, req, result) -> None:
@@ -250,7 +250,7 @@ class App:
             st.ipa_offline, st.online = result
         self.popup.render()
 
-    # --- akcje z dymka ---------------------------------------------------
+    # --- popup actions ---------------------------------------------------
     def speak(self, accent: str, slow: bool) -> None:
         if self.popup.state:
             self.speech.say(self.popup.state.text, accent, slow)
@@ -259,7 +259,7 @@ class App:
         self.popup.hide()
         self.speech.stop()
 
-    # --- z menu w zasobniku ----------------------------------------------
+    # --- tray menu actions -----------------------------------------------
     def _on_theme_changed(self) -> None:
         self.popup.rebuild_theme()
 
@@ -270,7 +270,7 @@ class App:
         self.root.quit()
 
     def _on_shortcut_created(self, path) -> None:
-        log.info("Skrót na pulpicie: %s", path)
+        log.info("Desktop shortcut: %s", path)
 
 
 def _result(fut):
@@ -281,8 +281,8 @@ def _result(fut):
 
 
 class InputMonitor(threading.Thread):
-    """Odpytuje stan myszy co 15 ms (bez globalnych hooków): wykrywa koniec
-    przeciągania/dwuklik w PDF-XChange oraz zatrzymanie kursora nad tekstem."""
+    """Polls the mouse state every 15 ms (no global hooks): detects the end of a drag
+    or a double-click in PDF-XChange, and the cursor resting over text."""
 
     def __init__(self, app: App) -> None:
         super().__init__(daemon=True, name="input")
@@ -338,7 +338,7 @@ class InputMonitor(threading.Thread):
                     hover_done = True
                     self._hover(pos)
             except Exception:  # noqa: BLE001
-                log.exception("Błąd monitora myszy")
+                log.exception("Mouse monitor error")
                 time.sleep(0.5)
 
     def _is_target_at(self, pos) -> bool:
@@ -356,7 +356,7 @@ class InputMonitor(threading.Thread):
     def _released(self, press_pos, pos, now, last_up_t, last_up_pos):
         app = self.app
         if app.popup.contains(*press_pos):
-            return last_up_t, last_up_pos  # klik w dymek obsługuje Tk
+            return last_up_t, last_up_pos  # clicks inside the popup are handled by Tk
         app.post("click_outside", pos)
         if not app.cfg.get("selection") or not self._is_target_at(press_pos):
             return now, pos
@@ -370,6 +370,8 @@ class InputMonitor(threading.Thread):
 
 
 class Tray:
+    """System tray icon and menu (the menu labels are Polish: that is the app's UI)."""
+
     def __init__(self, app: App) -> None:
         self.app = app
         self.icon = None
@@ -450,7 +452,7 @@ class Tray:
         if self.icon is not None:
             try:
                 self.icon.stop()
-            except Exception:  # noqa: BLE001 - już zatrzymana
+            except Exception:  # noqa: BLE001 - already stopped
                 pass
             self._thread.join(timeout=2)
             self.icon = None
@@ -465,5 +467,4 @@ class Tray:
                         "Ikona PDF EN-PL jest na pulpicie")
             self.app.post("shortcut_created", path)
         except Exception:  # noqa: BLE001
-            log.exception("Nie udało się utworzyć skrótu")
-
+            log.exception("Could not create the desktop shortcut")

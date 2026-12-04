@@ -1,9 +1,10 @@
-"""Transkrypcja IPA.
+"""IPA transcription.
 
-* offline: CMU Pronouncing Dictionary (ok. 135 tys. słów, wymowa amerykańska),
-  ARPAbet -> IPA z akcentem ˈ/ˌ stawianym przed sylabą (reguła maksymalnego nagłosu);
-* online: dictionaryapi.dev (dane z Wiktionary): IPA brytyjska; akcent wpisu
-  rozpoznajemy po nazwie pliku nagrania (np. "word-uk.mp3").
+* offline: the CMU Pronouncing Dictionary (about 135k words, American pronunciation),
+  converted from ARPAbet to IPA, with the ˈ/ˌ stress mark placed before the syllable
+  (maximal onset principle);
+* online: dictionaryapi.dev (Wiktionary data) for British IPA; the accent of an entry
+  is recognised from the name of its audio file (e.g. "word-uk.mp3").
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ CONSONANTS = {
     "K": "k", "L": "l", "M": "m", "N": "n", "NG": "ŋ", "P": "p", "R": "r", "S": "s",
     "SH": "ʃ", "T": "t", "TH": "θ", "V": "v", "W": "w", "Y": "j", "Z": "z", "ZH": "ʒ",
 }
-# Dopuszczalne angielskie nagłosy (do ustalenia, gdzie zaczyna się sylaba akcentowana).
+# Valid English syllable onsets (used to find where a stressed syllable begins).
 ONSETS = {tuple(o.split()) for o in """
 P R|P L|B R|B L|T R|D R|K R|K L|G R|G L|F R|F L|TH R|SH R|TH W|
 T W|D W|K W|G W|S W|S P|S T|S K|S M|S N|S L|S F|
@@ -46,7 +47,7 @@ def arpabet_to_ipa(phones: list[str]) -> str:
     parsed = [_phone_base(p) for p in phones]
     vowel_idx = [i for i, (_, s) in enumerate(parsed) if s is not None]
     marks: dict[int, str] = {}
-    if len(vowel_idx) > 1:  # jednosylabowym słowom nie stawiamy akcentu
+    if len(vowel_idx) > 1:  # one-syllable words get no stress mark
         for n, vi in enumerate(vowel_idx):
             stress = parsed[vi][1]
             if stress not in ("1", "2"):
@@ -54,7 +55,7 @@ def arpabet_to_ipa(phones: list[str]) -> str:
             prev_v = vowel_idx[n - 1] if n > 0 else -1
             cluster = [parsed[j][0] for j in range(prev_v + 1, vi)]
             if prev_v < 0:
-                start = 0  # początek słowa: cały nagłos należy do sylaby
+                start = 0  # start of the word: the whole onset belongs to the syllable
             else:
                 take = 0
                 for k in range(1, len(cluster) + 1):
@@ -116,13 +117,13 @@ class Phonetics:
                     if not line:
                         continue
                     word, *phones = line.split()
-                    if "(" in word:  # warianty word(2): zostaje pierwszy
+                    if "(" in word:  # variants such as word(2): keep the first one
                         continue
                     d[word] = phones
             self._dict = d
-            log.info("CMUdict: %d słów", len(d))
+            log.info("CMUdict: %d words", len(d))
         except OSError:
-            log.exception("Nie wczytano CMUdict z %s", path)
+            log.exception("Could not load CMUdict from %s", path)
         finally:
             self._ready.set()
 
@@ -155,7 +156,7 @@ class Phonetics:
                 known += 1
                 parts.append(ipa)
             else:
-                parts.append(f"‹{w}›")  # brak w słowniku: pisownia oryginalna
+                parts.append(f"‹{w}›")  # not in the dictionary: original spelling
         return " ".join(parts) if known else None
 
     # --- online ----------------------------------------------------------
@@ -172,8 +173,8 @@ class Phonetics:
             if r.status_code == 200:
                 res = self._parse_online(key, r.json())
         except (requests.RequestException, ValueError):
-            log.info("dictionaryapi: brak odpowiedzi dla %r", key)
-            return None  # błąd sieci: nie zapamiętujemy
+            log.info("dictionaryapi: no response for %r", key)
+            return None  # network error: don't cache it
         self._online_cache[key] = res
         if len(self._online_cache) > 500:
             self._online_cache.popitem(last=False)
@@ -189,7 +190,7 @@ class Phonetics:
                 audio = p.get("audio") or ""
                 tags: list[str] = []
                 if audio:
-                    # nie os.path.basename: na Windows "//host/x.mp3" to ścieżka UNC
+                    # not os.path.basename: on Windows "//host/x.mp3" is a UNC path
                     stem = audio.split("?", 1)[0].rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
                     tags = stem[len(word):].strip("-").split("-") if stem.startswith(word) else []
                     for t in ("uk", "us", "au"):

@@ -1,8 +1,8 @@
-"""Dymek z tłumaczeniem, IPA i przyciskami wymowy (Tkinter).
+"""The popup with the translation, IPA and pronunciation buttons (Tkinter).
 
-Okno jest "no-activate": kliknięcie w nie nie zabiera fokusu PDF-XChange,
-więc zaznaczenie w dokumencie zostaje. Ukrywanie = przezroczystość 0 + wyniesienie
-poza ekran (Tk nie woła wtedy ShowWindow, które aktywowałoby okno).
+The window is "no-activate": clicking it doesn't take focus from PDF-XChange, so the
+selection in the document stays. Hiding = alpha 0 + moving it off-screen (that way
+Tk never calls ShowWindow, which would activate the window).
 """
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ THEMES = {
                  ipa="#C6A0FF", tr="#9CCBFF", btn="#2C333C", btn_hover="#3A434E",
                  btn_fg="#E6EDF3", err="#FF8A80", sep="#30363D"),
 }
-# Dymek bywa widoczny na zrzucie do OCR, ale nie przeszkadza: zanim kursor
-# zatrzyma się nad innym słowem, dymek trybu "hover" jest już schowany, a słowo
-# wybieramy tylko spod samego kursora.
+# The popup may show up in the OCR capture, but that doesn't matter: by the time the
+# cursor rests on another word the hover popup is already hidden, and only the word
+# right under the cursor is picked.
 VISIBLE_ALPHA = 1.0
 
 
@@ -66,7 +66,7 @@ class Popup:
         self.outer: tk.Frame | None = None
         self._fonts()
 
-    # --- wygląd ----------------------------------------------------------
+    # --- appearance ------------------------------------------------------
     def _fonts(self) -> None:
         size = int(self.cfg.get("font_size", 11))
         fam = "Segoe UI"
@@ -83,7 +83,7 @@ class Popup:
     def t(self) -> dict:
         return THEMES.get(self.cfg.get("theme", "light"), THEMES["light"])
 
-    # --- publiczne API ---------------------------------------------------
+    # --- public API ------------------------------------------------------
     def show(self, state: PopupState, anchor: tuple[int, int, int, int], mode: str) -> None:
         self.state, self.mode = state, mode
         self.geo.anchor = anchor
@@ -109,7 +109,7 @@ class Popup:
         if self.visible:
             self.render()
 
-    # --- budowa zawartości -----------------------------------------------
+    # --- building the content --------------------------------------------
     def render(self) -> None:
         st, t = self.state, self.t
         if st is None:
@@ -123,7 +123,7 @@ class Popup:
         body = tk.Frame(self.outer, bg=t["bg"], padx=int(12 * s), pady=int(9 * s))
         body.pack(fill="both", expand=True)
 
-        # nagłówek: tekst źródłowy + zamknij
+        # header: source text + close button
         head = tk.Frame(body, bg=t["bg"])
         head.pack(fill="x")
         src = st.text if len(st.text) <= 280 else st.text[:277].rstrip() + "…"
@@ -152,7 +152,7 @@ class Popup:
         elif st.phon_loading and st.is_word:
             tk.Label(body, text="…", bg=t["bg"], fg=t["muted"], font=self.f_ipa).pack(anchor="w")
 
-        # przyciski wymowy
+        # pronunciation buttons
         bar = tk.Frame(body, bg=t["bg"])
         bar.pack(fill="x", pady=(int(6 * s), 0))
         self._button(bar, "▶ US", lambda: self.actions.speak("us", False))
@@ -161,7 +161,7 @@ class Popup:
 
         tk.Frame(body, bg=t["sep"], height=1).pack(fill="x", pady=(int(8 * s), int(6 * s)))
 
-        # tłumaczenie
+        # translation
         if st.error:
             tk.Label(body, text=st.error, bg=t["bg"], fg=t["err"], font=self.f_small,
                      justify="left", anchor="w", wraplength=wrap).pack(fill="x")
@@ -199,8 +199,8 @@ class Popup:
         if st.is_word:
             if on and on.uk:
                 rows.append(("UK", on.uk))
-            # US: najpierw CMUdict - dane z Wiktionary bywają niespójne
-            # (np. błędne "prəˌnaʊnsiˈeɪʃən" oznaczone jako US)
+            # US: prefer CMUdict - Wiktionary data is inconsistent
+            # (e.g. the incorrect "prəˌnaʊnsiˈeɪʃən" labelled as US)
             us = st.ipa_offline or (on.us if on else None)
             if us:
                 rows.append(("US", us))
@@ -232,7 +232,7 @@ class Popup:
         gap = int(6 * self.geo.scale)
         x = max(wl, min(left, wr - w))
         y = bottom + gap
-        if y + h > wb:  # brak miejsca pod spodem: nad słowem/zaznaczeniem
+        if y + h > wb:  # no room below: place it above the word/selection
             y = max(wtop, top - gap - h)
         self.geo.x, self.geo.y, self.geo.w, self.geo.h = x, y, w, h
         self.top.geometry(f"{w}x{h}+{x}+{y}")

@@ -1,11 +1,11 @@
-"""Uruchomienie: python -m pdf_en [--start | --stop | --shortcut] [--quiet]
+"""Usage: python -m pdf_en [--start | --stop | --shortcut] [--quiet]
 
-Bez argumentów działa jak przełącznik (tak działa ikona na pulpicie):
-jeśli aplikacja już działa - zamyka ją, jeśli nie - uruchamia.
-  --start     tylko uruchom (gdy już działa: nic nie rób) - używane przy autostarcie
-  --stop      tylko zamknij działającą instancję
-  --shortcut  utwórz/odśwież skrót "PDF EN-PL" na pulpicie
-  --quiet     bez powiadomienia "włączony/wyłączony"
+With no arguments it works as a toggle (this is what the desktop icon does):
+if the app is already running it is stopped, otherwise it is started.
+  --start     only start (do nothing if already running) - used for autostart
+  --stop      only stop the running instance
+  --shortcut  create/refresh the "PDF EN-PL" desktop shortcut
+  --quiet     no on/off message
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _setup_logging(app_dir: str) -> None:
     handlers: list[logging.Handler] = [
         RotatingFileHandler(os.path.join(app_dir, "app.log"), maxBytes=1_000_000,
                             backupCount=1, encoding="utf-8")]
-    if sys.stderr is not None:  # pythonw nie ma konsoli
+    if sys.stderr is not None:  # pythonw has no console
         handlers.append(logging.StreamHandler())
     logging.basicConfig(
         level=logging.DEBUG if os.environ.get("PDF_EN_DEBUG") else logging.INFO,
@@ -52,10 +52,10 @@ def _stop_running(quiet: bool) -> None:
     while winapi.instance_running(MUTEX_NAME) and time.monotonic() < deadline:
         time.sleep(0.1)
     if winapi.instance_running(MUTEX_NAME):
-        # np. instancja ze starszej wersji, która nie zna sygnału zamknięcia
-        logging.warning("Działająca instancja nie odpowiada - zamknij ją z menu w zasobniku")
+        # e.g. an instance of an older version that doesn't know the quit signal
+        logging.warning("The running instance doesn't respond - quit it from the tray menu")
         return
-    logging.info("Zamknięto działającą instancję")
+    logging.info("Stopped the running instance")
     if not quiet:
         _toast_and_exit(on=False)
 
@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--quiet", action="store_true")
     args, _ = p.parse_known_args(argv)
 
-    winapi.set_dpi_aware()  # przed utworzeniem okien Tk
+    winapi.set_dpi_aware()  # before any Tk window is created
     _setup_logging(APP_DIR)
 
     if args.shortcut:
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.stop:
         return
-    if not winapi.single_instance(MUTEX_NAME):  # wyścig dwóch startów
+    if not winapi.single_instance(MUTEX_NAME):  # two starts racing each other
         return
     from .app import App
 
