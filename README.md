@@ -9,7 +9,7 @@ passage, and a small popup shows:
 - the **IPA transcription**: British and American for words, American for whole phrases,
 - **▶ US / ▶ UK / ▶ AU / ▶ slow** buttons that read the word or sentence aloud, with selectable neural and Windows voices.
 
-![popup](docs/popup.png)
+![popup](docs/popup.png) ![popup dark](docs/popup_dark.png)
 
 > The app's user interface is in Polish, because it is meant for Polish speakers who are
 > learning English.
