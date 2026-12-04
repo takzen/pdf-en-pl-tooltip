@@ -1,7 +1,7 @@
 """The popup with the translation, IPA and pronunciation buttons (Tkinter).
 
-The window is "no-activate": clicking it doesn't take focus from PDF-XChange, so the
-selection in the document stays. Hiding = alpha 0 + moving it off-screen (that way
+The window is "no-activate": clicking it doesn't take focus from the PDF viewer, so
+the selection in the document stays. Hiding = alpha 0 + moving it off-screen (that way
 Tk never calls ShowWindow, which would activate the window).
 """
 from __future__ import annotations

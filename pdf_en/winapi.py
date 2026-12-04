@@ -290,7 +290,7 @@ def capture(left: int, top: int, width: int, height: int) -> Image.Image:
 
 # --- popup window: never activated -------------------------------------------
 def make_noactivate(tk_window_id: int) -> int:
-    """The popup never takes focus from PDF-XChange (so the selection stays), has no
+    """The popup never takes focus from the PDF viewer (so the selection stays), has no
     taskbar button, and gets rounded corners on Windows 11."""
     hwnd = user32.GetParent(tk_window_id) or tk_window_id
     ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE

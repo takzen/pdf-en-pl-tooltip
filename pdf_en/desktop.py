@@ -136,7 +136,7 @@ def show_toast(root: tk.Misc, on: bool, theme: str = "light", duration_ms: int =
     small = tkfont.Font(family="Segoe UI", size=10)
     tk.Label(box, text=f"PDF EN→PL: {'włączony' if on else 'wyłączony'}", bg=t["bg"],
              fg=t["fg"], font=title, anchor="w").pack(anchor="w")
-    hint = ("Najedź na słowo albo zaznacz tekst w PDF-XChange" if on
+    hint = ("Najedź na słowo albo zaznacz tekst w dokumencie PDF" if on
             else "Kliknij ikonę na pulpicie, aby włączyć ponownie")
     tk.Label(box, text=hint, bg=t["bg"], fg=t["muted"], font=small,
              anchor="w").pack(anchor="w")

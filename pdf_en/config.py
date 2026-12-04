@@ -11,14 +11,24 @@ log = logging.getLogger(__name__)
 APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "pdf_en")
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 
+# PDF viewers supported out of the box (process names, lower case). Programs listed
+# in the "target_processes" setting are added to these.
+KNOWN_VIEWERS = frozenset({
+    "pdfxcview.exe", "pdfxedit.exe",                              # PDF-XChange Viewer / Editor
+    "acrobat.exe", "acrord32.exe",                                # Adobe Acrobat / Acrobat Reader
+    "foxitpdfreader.exe", "foxitreader.exe", "foxitpdfeditor.exe",  # Foxit
+    "sumatrapdf.exe",                                             # SumatraPDF
+    "okular.exe",                                                 # Okular
+})
+
 DEFAULTS: dict = {
     "enabled": True,
     # translate on hover: "auto" (cursor at rest), "ctrl" (while Ctrl is held), "off"
     "hover_mode": "auto",
     "hover_delay_ms": 700,
     "selection": True,               # translate the selected text
-    "all_apps": False,               # False = only the programs listed below
-    "target_processes": ["pdfxcview.exe", "pdfxedit.exe"],
+    "all_apps": False,               # False = only KNOWN_VIEWERS + target_processes
+    "target_processes": [],          # extra programs, e.g. "msedge.exe" for PDFs in Edge
     "translator": "google",          # google | deepl | mymemory
     "deepl_api_key": "",
     "tts_engine": "auto",            # auto (Edge, Windows when offline) | edge | windows
@@ -79,6 +89,6 @@ class Config:
     def is_target(self, process_name: str) -> bool:
         if not process_name:
             return False
-        if self.get("all_apps"):
+        if self.get("all_apps") or process_name in KNOWN_VIEWERS:
             return True
         return process_name in {p.lower() for p in self.get("target_processes", [])}

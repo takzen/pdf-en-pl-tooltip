@@ -4,6 +4,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from pdf_en.config import Config  # noqa: E402
 from pdf_en.ocr import OcrWord, clean_word, pick_word  # noqa: E402
 from pdf_en.phonetics import Phonetics, arpabet_to_ipa, normalize_ipa  # noqa: E402
 from pdf_en.translate import clean_selection, parse_google  # noqa: E402
@@ -71,6 +72,24 @@ class TextTest(unittest.TestCase):
         self.assertEqual(tr.text, "niedźwiedź")
         self.assertEqual(tr.alternatives[0], ("rzecz.", ["niedźwiedź", "miś"]))
         self.assertEqual(tr.alternatives[1][0], "czas.")
+
+
+class TargetTest(unittest.TestCase):
+    class _Cfg:
+        def __init__(self, **values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    def test_known_viewers_and_extras(self):
+        cfg = self._Cfg(all_apps=False, target_processes=["MSEdge.exe"])
+        for exe in ("pdfxcview.exe", "acrobat.exe", "acrord32.exe", "foxitpdfreader.exe",
+                    "sumatrapdf.exe", "msedge.exe"):
+            self.assertTrue(Config.is_target(cfg, exe), exe)
+        self.assertFalse(Config.is_target(cfg, "notepad.exe"))
+        self.assertFalse(Config.is_target(cfg, ""))
+        self.assertTrue(Config.is_target(self._Cfg(all_apps=True), "notepad.exe"))
 
 
 class PickWordTest(unittest.TestCase):

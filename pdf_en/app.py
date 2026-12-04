@@ -1,5 +1,6 @@
-"""Main application: watches the mouse over PDF-XChange, grabs the text (the selection
-via Ctrl+C, or the word under the cursor via OCR) and shows the popup."""
+"""Main application: watches the mouse over a PDF viewer (PDF-XChange, Acrobat Reader,
+Foxit, SumatraPDF...), grabs the text (the selection via Ctrl+C, or the word under the
+cursor via OCR) and shows the popup."""
 from __future__ import annotations
 
 import logging
@@ -282,7 +283,7 @@ def _result(fut):
 
 class InputMonitor(threading.Thread):
     """Polls the mouse state every 15 ms (no global hooks): detects the end of a drag
-    or a double-click in PDF-XChange, and the cursor resting over text."""
+    or a double-click in a PDF viewer, and the cursor resting over text."""
 
     def __init__(self, app: App) -> None:
         super().__init__(daemon=True, name="input")
