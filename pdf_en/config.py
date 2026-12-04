@@ -56,9 +56,28 @@ def resolve_theme(theme: str | None) -> str:
     return "dark" if winapi.system_uses_dark_theme() else "light"
 
 
+def _coerce_value(key: str, value):
+    """Validates a config value against the expected type in DEFAULTS; returns default on mismatch."""
+    default = DEFAULTS[key]
+    if isinstance(default, bool):
+        return value if isinstance(value, bool) else default
+    if isinstance(default, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return default
+        return value
+    if isinstance(default, str):
+        return value if isinstance(value, str) else default
+    if isinstance(default, list):
+        if isinstance(value, list):
+            return [str(p).strip() for p in value if isinstance(p, str) and p.strip()]
+        return list(default)
+    return value
+
+
 class Config:
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._save_lock = threading.Lock()
         self._data = dict(DEFAULTS)
         self.reload()
 
@@ -67,7 +86,12 @@ class Config:
         try:
             with open(CONFIG_PATH, encoding="utf-8") as f:
                 user = json.load(f)
-            data.update({k: v for k, v in user.items() if k in DEFAULTS})
+            if not isinstance(user, dict):
+                log.warning("Invalid %s (expected JSON object) - using the defaults", CONFIG_PATH)
+                return
+            for k, v in user.items():
+                if k in DEFAULTS:
+                    data[k] = _coerce_value(k, v)
         except FileNotFoundError:
             pass
         except (OSError, ValueError):
@@ -83,28 +107,40 @@ class Config:
 
     def set(self, key: str, value) -> None:
         with self._lock:
-            self._data[key] = value
+            self._data[key] = _coerce_value(key, value) if key in DEFAULTS else value
         self.save()
 
     def update(self, values: dict) -> None:
         with self._lock:
             for k, v in values.items():
                 if k in DEFAULTS:
-                    self._data[k] = v
+                    self._data[k] = _coerce_value(k, v)
         self.save()
 
     def save(self) -> None:
         os.makedirs(APP_DIR, exist_ok=True)
-        with self._lock:
-            data = json.dumps(self._data, ensure_ascii=False, indent=2)
-        tmp = CONFIG_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-        os.replace(tmp, CONFIG_PATH)
+        with self._save_lock:
+            with self._lock:
+                data = json.dumps(self._data, ensure_ascii=False, indent=2)
+            tmp = f"{CONFIG_PATH}.{threading.get_ident()}.tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(data)
+                os.replace(tmp, CONFIG_PATH)
+            finally:
+                if os.path.exists(tmp):
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
 
     def is_target(self, process_name: str) -> bool:
         if not process_name:
             return False
-        if self.get("all_apps") or process_name in KNOWN_VIEWERS:
+        proc = process_name.lower()
+        if self.get("all_apps") or proc in KNOWN_VIEWERS:
             return True
-        return process_name in {p.lower() for p in self.get("target_processes", [])}
+        extras = self.get("target_processes", [])
+        if not isinstance(extras, list):
+            return False
+        return proc in {p.lower() for p in extras if isinstance(p, str)}

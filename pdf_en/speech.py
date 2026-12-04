@@ -127,10 +127,29 @@ class Speech:
         self._q: queue.Queue = queue.Queue()
         self._prefetch_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts-pre")
         self._lock = threading.Lock()
-        self._synth_lock = threading.Lock()
+        self._path_locks: dict[str, threading.Lock] = {}
+        self._synth_count = 0
         self._edge_down_until = 0.0
         self._open = False
         threading.Thread(target=self._loop, daemon=True, name="speech").start()
+
+    def _path_lock(self, path: str) -> threading.Lock:
+        with self._lock:
+            lock = self._path_locks.get(path)
+            if lock is None:
+                if len(self._path_locks) > 512:
+                    # Drop unlocked entries so the dict doesn't grow unbounded
+                    self._path_locks = {k: v for k, v in self._path_locks.items() if v.locked()}
+                lock = threading.Lock()
+                self._path_locks[path] = lock
+            return lock
+
+    def _maybe_prune(self) -> None:
+        with self._lock:
+            self._synth_count += 1
+            should_prune = self._synth_count % 50 == 0
+        if should_prune:
+            self._prune_cache()
 
     # --- API (called from the UI thread) ---------------------------------
     def say(
@@ -140,8 +159,10 @@ class Speech:
         slow: bool = False,
         voice_override: str | None = None,
         engine_override: str | None = None,
+        on_done=None,
+        on_error=None,
     ) -> None:
-        self._q.put(("say", text, accent, slow, voice_override, engine_override))
+        self._q.put(("say", text, accent, slow, voice_override, engine_override, on_done, on_error))
 
     def stop(self) -> None:
         self._q.put(("stop",))
@@ -185,9 +206,22 @@ class Speech:
                 if job[0] == "stop":
                     self._close()
                 else:
-                    self._play(self._synthesize(*job[1:]))
+                    _, text, accent, slow, voice_override, engine_override, on_done, on_error = job
+                    try:
+                        path = self._synthesize(
+                            text, accent, slow,
+                            voice_override=voice_override,
+                            engine_override=engine_override,
+                        )
+                        self._play(path)
+                        if on_done:
+                            on_done()
+                    except Exception as e:  # noqa: BLE001
+                        log.exception("Playback error")
+                        if on_error:
+                            on_error(e)
             except Exception:  # noqa: BLE001
-                log.exception("Playback error")
+                log.exception("Audio loop error")
 
     def _synthesize(
         self,
@@ -209,7 +243,8 @@ class Speech:
                 with self._lock:
                     self._edge_down_until = time.monotonic() + EDGE_BACKOFF
                 log.warning("Edge TTS unavailable (%r) - using the Windows voice", e)
-        return self._windows(text, accent, slow, voice_override=voice_override)
+        win_override = voice_override if engine == "windows" else None
+        return self._windows(text, accent, slow, voice_override=win_override)
 
     def _resolve_edge_voice(self, accent: str, voice_override: str | None) -> str:
         if voice_override:
@@ -228,7 +263,7 @@ class Speech:
         path = _cache_path("edge", voice, rate, text, ext="mp3")
         if _valid_cached(path):
             return path
-        with self._synth_lock:
+        with self._path_lock(path):
             if _valid_cached(path):
                 return path
             tmp = f"{path}.{threading.get_ident()}.part"
@@ -241,6 +276,7 @@ class Speech:
             finally:
                 if os.path.exists(tmp):
                     os.remove(tmp)
+        self._maybe_prune()
         return path
 
     def _windows(self, text: str, accent: str, slow: bool, voice_override: str | None = None) -> str:
@@ -280,7 +316,7 @@ class Speech:
             reader.read_bytes(buf)
             return bytes(buf)
 
-        with self._synth_lock:
+        with self._path_lock(path):
             if _valid_cached(path):
                 return path
             data = asyncio.run(run())
@@ -294,6 +330,7 @@ class Speech:
             finally:
                 if os.path.exists(tmp):
                     os.remove(tmp)
+        self._maybe_prune()
         return path
 
     def _close(self) -> None:
@@ -312,9 +349,24 @@ class Speech:
     @staticmethod
     def _prune_cache(limit: int = 400) -> None:
         try:
-            files = sorted((os.path.join(CACHE_DIR, f) for f in os.listdir(CACHE_DIR)),
-                           key=os.path.getmtime)
-            for f in files[:-limit] if len(files) > limit else []:
-                os.remove(f)
+            now = time.time()
+            files: list[str] = []
+            for entry in os.listdir(CACHE_DIR):
+                full = os.path.join(CACHE_DIR, entry)
+                if entry.endswith(".part"):
+                    try:
+                        if now - os.path.getmtime(full) > 60:
+                            os.remove(full)
+                    except OSError:
+                        pass
+                    continue
+                files.append(full)
+            if len(files) > limit:
+                files.sort(key=os.path.getmtime)
+                for f in files[:-limit]:
+                    try:
+                        os.remove(f)
+                    except OSError:
+                        pass
         except OSError:
             pass

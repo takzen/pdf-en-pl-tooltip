@@ -113,7 +113,7 @@ class Popup:
             self.render()
 
     # --- building the content --------------------------------------------
-    def render(self) -> None:
+    def render(self, _max_tr_lines: int | None = None) -> None:
         st, t = self.state, self.t
         if st is None:
             return
@@ -189,9 +189,35 @@ class Popup:
         else:
             tr = st.translation
             long_text = len(tr.text) > 80
-            tk.Label(body, text=tr.text, bg=t["bg"], fg=t["tr"],
-                     font=self.f_tr_long if long_text else self.f_tr, justify="left",
-                     anchor="w", wraplength=wrap).pack(fill="x")
+            tr_font = self.f_tr_long if long_text else self.f_tr
+            if _max_tr_lines is not None:
+                tr_box = tk.Frame(body, bg=t["bg"])
+                tr_box.pack(fill="x")
+                avg_char = max(6, tr_font.measure("n"))
+                cols = max(24, int((wrap - int(18 * s)) / avg_char))
+                txt = tk.Text(
+                    tr_box,
+                    bg=t["bg"],
+                    fg=t["tr"],
+                    font=tr_font,
+                    wrap="word",
+                    width=cols,
+                    height=max(4, _max_tr_lines),
+                    borderwidth=0,
+                    highlightthickness=0,
+                    padx=0,
+                    pady=0,
+                )
+                sb = tk.Scrollbar(tr_box, orient="vertical", command=txt.yview)
+                txt.configure(yscrollcommand=sb.set)
+                txt.insert("1.0", tr.text)
+                txt.configure(state="disabled")
+                txt.pack(side="left", fill="both", expand=True)
+                sb.pack(side="right", fill="y", padx=(int(4 * s), 0))
+            else:
+                tk.Label(body, text=tr.text, bg=t["bg"], fg=t["tr"],
+                         font=tr_font, justify="left",
+                         anchor="w", wraplength=wrap).pack(fill="x")
             alts = tr.alternatives[:5]
             pos_w = max(8, min(14, max((len(p) for p, _ in alts), default=8)))
             for pos, terms in alts:
@@ -213,6 +239,22 @@ class Popup:
             copy.bind("<Leave>", lambda e: copy.configure(fg=t["muted"]))
             tk.Label(foot, text=tr.provider, bg=t["bg"], fg=t["muted"],
                      font=self.f_small).pack(side="right")
+
+        # If a long translation would overflow the screen vertically, re-render it in a
+        # scrollable text box so the footer ("Kopiuj tłumaczenie") always stays visible.
+        if _max_tr_lines is None and st.translation is not None:
+            self.top.update_idletasks()
+            h = self.outer.winfo_reqheight()
+            left, _, _, bottom = self.geo.anchor
+            _, wtop, _, wb = winapi.work_area(left, bottom)
+            max_h = max(int(260 * s), int((wb - wtop) * 0.72))
+            if h > max_h:
+                line_h = max(14, self.f_tr_long.metrics("linespace"))
+                excess_lines = (h - max_h + line_h - 1) // line_h
+                avail_lines = max(4, (max_h // line_h) - 8)
+                target_lines = max(4, min(avail_lines, (h // line_h) - excess_lines - 6))
+                self.render(_max_tr_lines=target_lines)
+                return
         self._place()
 
     def _ipa_rows(self) -> list[tuple[str, str]]:
@@ -258,7 +300,8 @@ class Popup:
         x = max(wl, min(left, wr - w))
         y = bottom + gap
         if y + h > wb:  # no room below: place it above the word/selection
-            y = max(wtop, top - gap - h)
+            y = top - gap - h
+        y = max(wtop, min(y, max(wtop, wb - h)))
         self.geo.x, self.geo.y, self.geo.w, self.geo.h = x, y, w, h
         self.top.geometry(f"{w}x{h}+{x}+{y}")
         if not self.visible:

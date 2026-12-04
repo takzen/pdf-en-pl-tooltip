@@ -64,6 +64,7 @@ class App:
             log.exception("OCR unavailable - only selection translation will work")
         self.req = 0
         self.selection_pending = False
+        self._selection_req = 0
         self.synthetic_until = 0.0  # ignore our own Ctrl+C in hover=ctrl mode
         self.monitor = InputMonitor(self)
         self.tray = Tray(self)
@@ -165,7 +166,8 @@ class App:
             return
         x, y = winapi.cursor_pos()
         l, t, r, b = hit.rect
-        if not (l - 12 <= x <= r + 12 and t - 12 <= y <= b + 12):
+        m = int(12 * winapi.monitor_scale(x, y))
+        if not (l - m <= x <= r + m and t - m <= y <= b + m):
             return  # the cursor has already moved elsewhere
         p = self.popup
         if p.visible and p.mode == "hover" and p.state and p.state.text == hit.word \
@@ -178,6 +180,7 @@ class App:
         req = self.req
         log.debug("selection req=%d pos=%s press=%s", req, pos, press_pos)
         self.selection_pending = True
+        self._selection_req = req
         restore = bool(self.cfg.get("restore_clipboard", True))
 
         def job():
@@ -200,7 +203,8 @@ class App:
             lambda f: self.post("selection_text", req, pos, press_pos, _result(f)))
 
     def _on_selection_text(self, req, pos, press_pos, text) -> None:
-        self.selection_pending = False
+        if req == self._selection_req:
+            self.selection_pending = False
         if req != self.req or not text or isinstance(text, Exception):
             if isinstance(text, Exception):
                 log.warning("Copying the selection failed: %s", text)
@@ -288,7 +292,7 @@ class App:
     def _on_theme_changed(self) -> None:
         winapi.set_app_dark_mode(resolve_theme(self.cfg.get("theme", "auto")))
         self.popup.rebuild_theme()
-        self.settings_ui.refresh_theme()
+        self.settings_ui.refresh_theme(sync_from_cfg=True)
         self.speech.reset_backoff()
 
     def _on_quit(self) -> None:
@@ -372,11 +376,16 @@ class InputMonitor(threading.Thread):
                 log.exception("Mouse monitor error")
                 time.sleep(0.5)
 
-    def _is_target_at(self, pos) -> bool:
+    def _target_window_at(self, pos):
         hwnd = winapi.root_window_at(*pos)
         if not hwnd or hwnd == self.app.popup.hwnd:
-            return False
-        return self.app.cfg.is_target(winapi.window_process(hwnd))
+            return None
+        if not self.app.cfg.is_target(winapi.window_process(hwnd)):
+            return None
+        return hwnd
+
+    def _is_target_at(self, pos) -> bool:
+        return self._target_window_at(pos) is not None
 
     def _hover(self, pos) -> None:
         if self.app.popup.contains(*pos):
@@ -389,7 +398,10 @@ class InputMonitor(threading.Thread):
         if app.popup.contains(*press_pos):
             return last_up_t, last_up_pos  # clicks inside the popup are handled by Tk
         app.post("click_outside", pos)
-        if not app.cfg.get("selection") or not self._is_target_at(press_pos):
+        if not app.cfg.get("selection"):
+            return now, pos
+        hwnd = self._target_window_at(press_pos)
+        if not hwnd or not winapi.is_in_client_area(hwnd, *press_pos):
             return now, pos
         s = winapi.monitor_scale(*pos)
         is_drag = math.dist(press_pos, pos) >= 6 * s

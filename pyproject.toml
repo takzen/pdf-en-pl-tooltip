@@ -1,6 +1,6 @@
 [project]
 name = "pdf-en"
-version = "1.1.0"
+version = "1.1.1"
 description = "Instant English-to-Polish translation, IPA transcription and pronunciation for text in PDF viewers."
 readme = "README.md"
 requires-python = ">=3.10"

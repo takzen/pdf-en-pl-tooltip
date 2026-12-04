@@ -6,6 +6,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 import time
 import winreg
 from ctypes import wintypes as wt
@@ -41,6 +42,8 @@ user32.GetDoubleClickTime.restype = wt.UINT
 user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_size_t]
 user32.GetParent.argtypes = [wt.HWND]
 user32.GetParent.restype = wt.HWND
+user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
 user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
 user32.GetWindowLongW.restype = wt.LONG
 user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, wt.LONG]
@@ -99,6 +102,20 @@ gdi32.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, wt.LPVOID,
                             wt.LPVOID, wt.UINT]
 gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
 gdi32.DeleteDC.argtypes = [wt.HDC]
+
+if shcore is not None:
+    try:
+        shcore.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
+        shcore.SetProcessDpiAwareness.restype = ctypes.HRESULT
+    except AttributeError:
+        pass
+    try:
+        shcore.GetDpiForMonitor.argtypes = [
+            wt.HMONITOR, ctypes.c_int, ctypes.POINTER(wt.UINT), ctypes.POINTER(wt.UINT),
+        ]
+        shcore.GetDpiForMonitor.restype = ctypes.HRESULT
+    except AttributeError:
+        pass
 
 VK_LBUTTON, VK_SHIFT, VK_CONTROL, VK_MENU, VK_ESCAPE, VK_LWIN, VK_RWIN = (
     0x01, 0x10, 0x11, 0x12, 0x1B, 0x5B, 0x5C)
@@ -190,11 +207,29 @@ def root_window_at(x: int, y: int):
     return user32.GetAncestor(hwnd, 2) if hwnd else None  # GA_ROOT
 
 
+def is_in_client_area(hwnd, x: int, y: int) -> bool:
+    """True if screen coordinates (x, y) lie inside the window's client rectangle
+    (excludes title bar, window borders, and non-client chrome)."""
+    if not hwnd:
+        return False
+    rect = wt.RECT()
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        return True
+    tl = wt.POINT(rect.left, rect.top)
+    br = wt.POINT(rect.right, rect.bottom)
+    if not (user32.ClientToScreen(hwnd, ctypes.byref(tl))
+            and user32.ClientToScreen(hwnd, ctypes.byref(br))):
+        return True
+    return tl.x <= x < br.x and tl.y <= y < br.y
+
+
 def foreground_window():
     return user32.GetForegroundWindow()
 
 
-_pid_names: dict[int, str] = {}
+_PID_TTL = 15.0  # seconds; avoids stale entries when Windows reuses PIDs
+_pid_lock = threading.Lock()
+_pid_names: dict[int, tuple[str, float]] = {}
 
 
 def window_process(hwnd) -> str:
@@ -204,8 +239,13 @@ def window_process(hwnd) -> str:
     pid = wt.DWORD()
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     pid = pid.value
-    if pid in _pid_names:
-        return _pid_names[pid]
+    if not pid:
+        return ""
+    now = time.monotonic()
+    with _pid_lock:
+        cached = _pid_names.get(pid)
+        if cached is not None and now - cached[1] < _PID_TTL:
+            return cached[0]
     name = ""
     h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if h:
@@ -216,9 +256,11 @@ def window_process(hwnd) -> str:
                 name = os.path.basename(buf.value).lower()
         finally:
             kernel32.CloseHandle(h)
-    if len(_pid_names) > 512:
-        _pid_names.clear()
-    _pid_names[pid] = name
+    if name:
+        with _pid_lock:
+            if len(_pid_names) > 512:
+                _pid_names.clear()
+            _pid_names[pid] = (name, now)
     return name
 
 
@@ -351,11 +393,6 @@ def set_app_dark_mode(theme: str) -> None:
         flush()
     except (OSError, AttributeError, ValueError):
         pass
-
-
-def place_noactivate(hwnd: int, x: int, y: int, w: int, h: int) -> None:
-    # HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW
-    user32.SetWindowPos(hwnd, wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
 
 
 # --- keyboard ----------------------------------------------------------------

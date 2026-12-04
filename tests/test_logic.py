@@ -1,9 +1,13 @@
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from pdf_en import config as config_mod  # noqa: E402
+from pdf_en.app import App  # noqa: E402
 from pdf_en.config import Config, resolve_theme  # noqa: E402
 from pdf_en.ocr import OcrWord, clean_word, pick_word  # noqa: E402
 from pdf_en.phonetics import Phonetics, arpabet_to_ipa, normalize_ipa  # noqa: E402
@@ -17,7 +21,7 @@ from pdf_en.speech import (  # noqa: E402
     slow_rate_to_win_multiplier,
     voice_short_name,
 )
-from pdf_en.translate import Translator, clean_selection, parse_google  # noqa: E402
+from pdf_en.translate import Translation, Translator, clean_selection, parse_google  # noqa: E402
 
 DICT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "pdf_en", "data", "cmudict.dict")
@@ -65,12 +69,16 @@ class IpaTest(unittest.TestCase):
 
 class TextTest(unittest.TestCase):
     def test_clean_selection(self):
-        raw = "The transla-\r\ntion of this\r\nparagraph  is hard."
+        raw = "The transla-\r\ntion of this\r\nparagraph  is\u00a0hard."
         self.assertEqual(clean_selection(raw), "The translation of this paragraph is hard.")
+        # Ligatures and hyphen with trailing space before newline
+        pdf_raw = "A \ufb01le with \ufb02ow and e\ufb00ect transla- \r\n tion"
+        self.assertEqual(clean_selection(pdf_raw), "A file with flow and effect translation")
 
     def test_clean_word(self):
         self.assertEqual(clean_word("“dog.”"), "dog")
         self.assertEqual(clean_word("author’s,"), "author's")
+        self.assertEqual(clean_word("\ufb01nding"), "finding")
         self.assertIsNone(clean_word("12.5%"))
         self.assertIsNone(clean_word("—"))
 
@@ -97,9 +105,32 @@ class TargetTest(unittest.TestCase):
         for exe in ("pdfxcview.exe", "acrobat.exe", "acrord32.exe", "foxitpdfreader.exe",
                     "sumatrapdf.exe", "msedge.exe"):
             self.assertTrue(Config.is_target(cfg, exe), exe)
+        self.assertTrue(Config.is_target(cfg, "PDFXCview.exe"))
         self.assertFalse(Config.is_target(cfg, "notepad.exe"))
         self.assertFalse(Config.is_target(cfg, ""))
         self.assertTrue(Config.is_target(self._Cfg(all_apps=True), "notepad.exe"))
+
+    def test_config_reload_invalid_json_and_types(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = os.path.join(tmp, "config.json")
+            with mock.patch.object(config_mod, "APP_DIR", tmp), \
+                 mock.patch.object(config_mod, "CONFIG_PATH", cfg_path):
+                # Non-object JSON must not crash or overwrite the file
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    f.write("[1, 2, 3]")
+                c = Config()
+                self.assertEqual(c.get("translator"), "google")
+                with open(cfg_path, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "[1, 2, 3]")
+
+                # Invalid field types fall back to defaults instead of crashing
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    f.write('{"target_processes": null, "font_size": "huge", "enabled": "yes"}')
+                c.reload()
+                self.assertEqual(c.get("target_processes"), [])
+                self.assertEqual(c.get("font_size"), 11)
+                self.assertIs(c.get("enabled"), True)
+                self.assertFalse(c.is_target("notepad.exe"))
 
 
 class PickWordTest(unittest.TestCase):
@@ -169,6 +200,74 @@ class VoicesAndThemeTest(unittest.TestCase):
         tr._session = lambda: _Sess()
         with self.assertRaises(RuntimeError):
             tr._mymemory("hello")
+
+    def test_translator_fallback_does_not_poison_cache(self):
+        cfg = TargetTest._Cfg(translator="deepl", deepl_api_key="")
+        tr = Translator(cfg)
+        deepl_calls = 0
+
+        def fake_deepl(text):
+            nonlocal deepl_calls
+            deepl_calls += 1
+            if not cfg.values["deepl_api_key"]:
+                raise RuntimeError("no DeepL key")
+            return Translation("witaj (DeepL)", provider="DeepL")
+
+        tr._deepl = fake_deepl
+        tr._google = lambda text: Translation("cześć (Google)", provider="Google")
+
+        # First call falls back to Google and must NOT be cached under 'deepl|hello'
+        res1 = tr.translate("hello")
+        self.assertEqual(res1.provider, "Google")
+        self.assertEqual(deepl_calls, 1)
+
+        # Once the DeepL key is configured, DeepL must be used and then cached
+        cfg.values["deepl_api_key"] = "secret:fx"
+        res2 = tr.translate("hello")
+        self.assertEqual(res2.provider, "DeepL")
+        self.assertEqual(deepl_calls, 2)
+
+        # Cached primary result avoids a third DeepL call
+        res3 = tr.translate("hello")
+        self.assertEqual(res3.text, "witaj (DeepL)")
+        self.assertEqual(deepl_calls, 2)
+
+    def test_mymemory_truncates_at_word_boundary_with_ellipsis(self):
+        seen = {}
+
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"responseStatus": 200, "responseData": {"translatedText": "przetłumaczone"}}
+
+        class _Sess:
+            def get(self, url, params=None, timeout=None):
+                seen["q"] = params["q"]
+                return _Resp()
+
+        tr = Translator(TargetTest._Cfg())
+        tr._session = lambda: _Sess()
+        long_text = "word " * 130  # 650 chars
+        res = tr._mymemory(long_text)
+        self.assertLessEqual(len(seen["q"]), 500)
+        self.assertTrue(seen["q"].endswith("word"))
+        self.assertTrue(res.text.endswith(" …"))
+
+    def test_stale_selection_does_not_clear_pending_flag(self):
+        app = App.__new__(App)
+        app.req = 2
+        app._selection_req = 2
+        app.selection_pending = True
+
+        # Stale selection result (req=1) must leave selection_pending intact for req=2
+        app._on_selection_text(1, (10, 10), (0, 0), None)
+        self.assertTrue(app.selection_pending)
+
+        # Matching result (req=2) clears selection_pending
+        app._on_selection_text(2, (10, 10), (0, 0), None)
+        self.assertFalse(app.selection_pending)
 
 
 if __name__ == "__main__":

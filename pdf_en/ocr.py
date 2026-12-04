@@ -19,6 +19,15 @@ log = logging.getLogger(__name__)
 
 _EDGE_PUNCT = re.compile(r"^[^\w]+|[^\w]+$")
 _HAS_LETTER = re.compile(r"[A-Za-z]")
+_LIGATURES = str.maketrans({
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+})
 
 
 @dataclass
@@ -38,7 +47,7 @@ class HoverHit:
 
 
 def clean_word(raw: str) -> str | None:
-    w = raw.replace("’", "'").replace("‘", "'")
+    w = raw.translate(_LIGATURES).replace("’", "'").replace("‘", "'")
     w = _EDGE_PUNCT.sub("", w)
     if not w or not _HAS_LETTER.search(w) or len(w) > 45:
         return None
@@ -75,15 +84,21 @@ class Ocr:
     def recognize(self, img: Image.Image) -> list[list[OcrWord]]:
         data = img.convert("RGBA").tobytes("raw", "BGRA")
         dw = DataWriter()
-        dw.write_bytes(data)
-        bmp = SoftwareBitmap.create_copy_from_buffer(
-            dw.detach_buffer(), BitmapPixelFormat.BGRA8, img.width, img.height,
-            BitmapAlphaMode.PREMULTIPLIED)
+        bmp = None
+        try:
+            dw.write_bytes(data)
+            bmp = SoftwareBitmap.create_copy_from_buffer(
+                dw.detach_buffer(), BitmapPixelFormat.BGRA8, img.width, img.height,
+                BitmapAlphaMode.PREMULTIPLIED)
 
-        async def run():
-            return await self.engine.recognize_async(bmp)
+            async def run():
+                return await self.engine.recognize_async(bmp)
 
-        result = asyncio.run(run())
+            result = asyncio.run(run())
+        finally:
+            if bmp is not None:
+                bmp.close()
+            dw.close()
         out = []
         for line in result.lines:
             words = []

@@ -35,12 +35,24 @@ class Translation:
     provider: str = ""
 
 
+_LIGATURES = str.maketrans({
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+})
+
+
 def clean_selection(text: str) -> str:
-    """Text copied from a PDF: joins hyphenated words and broken lines."""
-    t = text.replace("\r\n", "\n").replace("\r", "\n").replace("­", "")
-    t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)       # hyphenation: "transla-\ntion"
+    """Text copied from a PDF: joins hyphenated words, expands ligatures and cleans whitespace."""
+    t = text.translate(_LIGATURES)
+    t = t.replace("\r\n", "\n").replace("\r", "\n").replace("\u00ad", "")
+    t = re.sub(r"(\w)-[ \t]*\n[ \t]*(\w)", r"\1\2", t)  # hyphenation: "transla-\ntion"
     t = re.sub(r"\s*\n\s*", " ", t)
-    t = re.sub(r"[ \t ]+", " ", t)
+    t = re.sub(r"[ \t\u00a0]+", " ", t)
     return t.strip()
 
 
@@ -69,28 +81,36 @@ class Translator:
         order = [provider] + [p for p in ("google", "mymemory") if p != provider]
         last_err: Exception | None = None
         result = None
+        used_provider: str | None = None
         for p in order:
+            fn = getattr(self, f"_{p}", None)
+            if fn is None:
+                continue
             try:
-                result = getattr(self, f"_{p}")(text)
+                result = fn(text)
                 if result and result.text:
+                    used_provider = p
                     break
             except Exception as e:  # noqa: BLE001 - fall through to the next provider
                 last_err = e
                 log.warning("Translator %s failed: %s", p, e)
         if not result or not result.text:
             raise RuntimeError(f"no translation ({last_err})")
-        with self._lock:
-            self._cache[key] = result
-            if len(self._cache) > 1000:
-                self._cache.popitem(last=False)
+        # Only cache under the requested provider if it actually succeeded;
+        # otherwise a temporary fallback would permanently mask the primary provider.
+        if used_provider == provider:
+            with self._lock:
+                self._cache[key] = result
+                if len(self._cache) > 1000:
+                    self._cache.popitem(last=False)
         return result
 
     # --- providers -------------------------------------------------------
     def _google(self, text: str) -> Translation:
         params = [("client", "gtx"), ("sl", "en"), ("tl", "pl"), ("dt", "t"), ("dt", "bd"),
-                  ("dj", "1"), ("q", text)]
-        r = self._session().get("https://translate.googleapis.com/translate_a/single",
-                                params=params, timeout=8)
+                  ("dj", "1")]
+        r = self._session().post("https://translate.googleapis.com/translate_a/single",
+                                 params=params, data={"q": text}, timeout=8)
         r.raise_for_status()
         return parse_google(r.json())
 
@@ -113,8 +133,10 @@ class Translator:
         return tr
 
     def _mymemory(self, text: str) -> Translation:
+        truncated = len(text) > 500
+        query = text[:500].rsplit(" ", 1)[0] if (truncated and " " in text[:500]) else text[:500]
         r = self._session().get("https://api.mymemory.translated.net/get",
-                                params={"q": text[:500], "langpair": "en|pl"}, timeout=8)
+                                params={"q": query, "langpair": "en|pl"}, timeout=8)
         r.raise_for_status()
         j = r.json()
         if j.get("responseStatus") != 200:
@@ -122,6 +144,8 @@ class Translator:
         translated = (j.get("responseData") or {}).get("translatedText", "").strip()
         if not translated:
             raise RuntimeError("MyMemory returned empty translation")
+        if truncated and not translated.endswith("…"):
+            translated += " …"
         return Translation(translated, provider="MyMemory")
 
 

@@ -57,11 +57,15 @@ def launch_command(*args: str) -> tuple[str, str]:
     if getattr(sys, "frozen", False):
         return sys.executable, extra
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    return pyw, f'"{os.path.join(PROJECT_DIR, "run.pyw")}" {extra}'.strip()
+    run_pyw = os.path.join(PROJECT_DIR, "run.pyw")
+    if os.path.exists(run_pyw):
+        return pyw, f'"{run_pyw}" {extra}'.strip()
+    return pyw, f"-m pdf_en {extra}".strip()
 
 
 # --- desktop shortcut --------------------------------------------------------
 _PS_SHORTCUT = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $d = [Environment]::GetFolderPath('Desktop')
 $p = Join-Path $d $env:PDFEN_NAME
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($p)
@@ -81,8 +85,8 @@ def create_desktop_shortcut() -> str:
     env = dict(os.environ, PDFEN_NAME=SHORTCUT_NAME, PDFEN_TARGET=target, PDFEN_ARGS=args,
                PDFEN_WD=PROJECT_DIR, PDFEN_ICON=ensure_ico())
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_SHORTCUT],
-                       env=env, capture_output=True, text=True, timeout=30,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+                       env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or "could not create the shortcut")
     return r.stdout.strip()

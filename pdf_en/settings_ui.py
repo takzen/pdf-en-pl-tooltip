@@ -99,7 +99,7 @@ class SettingsWindow:
         self.speech = speech
         self.on_apply = on_apply
         self.win: tk.Toplevel | None = None
-        self._active_tab = 0
+        self._pos: tuple[int, int] | None = None
         self._vars: dict[str, tk.Variable] = {}
         self._win_voices: list[tuple[str, str]] = []
         self._status_label: tk.Label | None = None
@@ -111,6 +111,7 @@ class SettingsWindow:
             self.win.focus_force()
             return
         self._win_voices = list_windows_voices()
+        self._pos = None
         self._init_vars()
         self._build(tab_index=0)
 
@@ -118,12 +119,19 @@ class SettingsWindow:
         if self.win is not None and self.win.winfo_exists():
             self.win.destroy()
         self.win = None
+        self._pos = None
 
-    def refresh_theme(self) -> None:
+    def refresh_theme(self, sync_from_cfg: bool = False) -> None:
         if self.win is None or not self.win.winfo_exists():
             return
         nb = getattr(self, "_nb", None)
         idx = nb.index(nb.select()) if nb is not None else 0
+        try:
+            self._pos = (self.win.winfo_x(), self.win.winfo_y())
+        except tk.TclError:
+            self._pos = None
+        if sync_from_cfg:
+            self._init_vars()
         self.win.destroy()
         self.win = None
         self._build(tab_index=idx)
@@ -228,12 +236,17 @@ class SettingsWindow:
             foot, "Zapisz", t, lambda: self._save(close_after=True), accent=True, side="right"
         )
 
-        # center on primary work area
+        # keep previous position on theme rebuild, otherwise center on primary work area
         win.update_idletasks()
         w, h = win.winfo_reqwidth(), win.winfo_reqheight()
         wl, wt, wr, wb = winapi.primary_work_area()
-        x = wl + max(0, (wr - wl - w) // 2)
-        y = wt + max(0, (wb - wt - h) // 2)
+        if self._pos is not None:
+            px, py = self._pos
+            x = max(wl, min(px, max(wl, wr - w)))
+            y = max(wt, min(py, max(wt, wb - h)))
+        else:
+            x = wl + max(0, (wr - wl - w) // 2)
+            y = wt + max(0, (wb - wt - h) // 2)
         win.geometry(f"{w}x{h}+{x}+{y}")
         win.lift()
         win.focus_force()
@@ -638,8 +651,27 @@ class SettingsWindow:
         self.refresh_theme()
 
     def _test_voice(self, sample: str, accent: str, voice: str, engine: str) -> None:
-        self.speech.say(sample, accent=accent, slow=False, voice_override=voice, engine_override=engine)
         self._set_status("Odtwarzam próbkę głosu…")
+
+        def on_done():
+            self.root.after(0, lambda: self._set_status("Odtwarzanie próbki ✓"))
+
+        def on_error(err: Exception):
+            if isinstance(err, TimeoutError):
+                msg = "przekroczono czas połączenia"
+            else:
+                msg = str(err) or type(err).__name__
+            self.root.after(0, lambda m=msg: self._set_status(f"Błąd wymowy: {m}"))
+
+        self.speech.say(
+            sample,
+            accent=accent,
+            slow=False,
+            voice_override=voice,
+            engine_override=engine,
+            on_done=on_done,
+            on_error=on_error,
+        )
 
     def _test_extra(self) -> None:
         v = self._vars["voice_extra"].get()
@@ -701,9 +733,9 @@ class SettingsWindow:
             log.warning("Could not update autostart: %s", e)
 
         self.speech.reset_backoff()
-        self.on_apply()
         if close_after:
             self.close()
+            self.on_apply()
         else:
-            self.refresh_theme()
+            self.on_apply()
             self._set_status("Zapisano ustawienia ✓")
