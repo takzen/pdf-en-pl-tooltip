@@ -4,10 +4,20 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from pdf_en.config import Config  # noqa: E402
+from pdf_en.config import Config, resolve_theme  # noqa: E402
 from pdf_en.ocr import OcrWord, clean_word, pick_word  # noqa: E402
 from pdf_en.phonetics import Phonetics, arpabet_to_ipa, normalize_ipa  # noqa: E402
-from pdf_en.translate import clean_selection, parse_google  # noqa: E402
+from pdf_en.speech import (  # noqa: E402
+    EDGE_VOICES_EXTRA,
+    EDGE_VOICES_UK,
+    EDGE_VOICES_US,
+    Speech,
+    extra_accent_label,
+    normalize_slow_rate,
+    slow_rate_to_win_multiplier,
+    voice_short_name,
+)
+from pdf_en.translate import Translator, clean_selection, parse_google  # noqa: E402
 
 DICT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                     "pdf_en", "data", "cmudict.dict")
@@ -100,6 +110,65 @@ class PickWordTest(unittest.TestCase):
         self.assertEqual(pick_word(lines, 32, 10, pad=3)[0].text, "The")   # just beside it
         self.assertEqual(pick_word(lines, 10, 40, pad=3)[0].text, "fox")
         self.assertIsNone(pick_word(lines, 200, 200, pad=3))
+
+
+class VoicesAndThemeTest(unittest.TestCase):
+    def test_voice_catalog_and_helpers(self):
+        self.assertGreaterEqual(len(EDGE_VOICES_US), 5)
+        self.assertGreaterEqual(len(EDGE_VOICES_UK), 4)
+        self.assertGreaterEqual(len(EDGE_VOICES_EXTRA), 5)
+        self.assertEqual(extra_accent_label("en-AU-NatashaNeural"), "AU")
+        self.assertEqual(extra_accent_label("en-CA-LiamNeural"), "CA")
+        self.assertEqual(extra_accent_label("en-IE-EmilyNeural"), "IE")
+        self.assertEqual(extra_accent_label(""), "")
+        self.assertEqual(voice_short_name("en-US-AriaNeural"), "Aria")
+        self.assertEqual(voice_short_name("en-AU-WilliamMultilingualNeural"), "William")
+
+    def test_slow_rate_normalization(self):
+        self.assertEqual(normalize_slow_rate("-40%"), "-40%")
+        self.assertEqual(normalize_slow_rate("invalid"), "-40%")
+        self.assertEqual(normalize_slow_rate("-95%"), "-80%")
+        self.assertAlmostEqual(slow_rate_to_win_multiplier("-40%"), 0.6)
+        self.assertAlmostEqual(slow_rate_to_win_multiplier("-80%"), 0.3)
+
+    def test_resolve_edge_voice(self):
+        cfg = TargetTest._Cfg(
+            voice_us="en-US-AndrewNeural",
+            voice_uk="en-GB-RyanNeural",
+            voice_extra="en-IE-EmilyNeural",
+        )
+        sp = Speech.__new__(Speech)
+        sp.cfg = cfg
+        self.assertEqual(sp._resolve_edge_voice("us", None), "en-US-AndrewNeural")
+        self.assertEqual(sp._resolve_edge_voice("uk", None), "en-GB-RyanNeural")
+        self.assertEqual(sp._resolve_edge_voice("extra", None), "en-IE-EmilyNeural")
+        self.assertEqual(sp._resolve_edge_voice("us", "en-US-GuyNeural"), "en-US-GuyNeural")
+
+    def test_resolve_theme(self):
+        self.assertEqual(resolve_theme("light"), "light")
+        self.assertEqual(resolve_theme("dark"), "dark")
+        self.assertIn(resolve_theme("auto"), ("light", "dark"))
+
+    def test_mymemory_rejects_error_status(self):
+        class _Resp:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {
+                    "responseStatus": 429,
+                    "responseDetails": "LIMIT EXCEEDED",
+                    "responseData": {"translatedText": "MYMEMORY WARNING"},
+                }
+
+        class _Sess:
+            def get(self, *a, **kw):
+                return _Resp()
+
+        tr = Translator(TargetTest._Cfg())
+        tr._session = lambda: _Sess()
+        with self.assertRaises(RuntimeError):
+            tr._mymemory("hello")
 
 
 if __name__ == "__main__":

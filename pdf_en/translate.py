@@ -47,10 +47,17 @@ def clean_selection(text: str) -> str:
 class Translator:
     def __init__(self, cfg) -> None:
         self.cfg = cfg
-        self._s = requests.Session()
-        self._s.headers["User-Agent"] = "Mozilla/5.0 pdf-en-pl-tooltip/1.0"
+        self._local = threading.local()
         self._cache: OrderedDict[str, Translation] = OrderedDict()
         self._lock = threading.Lock()
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = requests.Session()
+            s.headers["User-Agent"] = "Mozilla/5.0 pdf-en-pl-tooltip/1.0"
+            self._local.session = s
+        return s
 
     def translate(self, text: str) -> Translation:
         provider = self.cfg.get("translator", "google")
@@ -82,8 +89,8 @@ class Translator:
     def _google(self, text: str) -> Translation:
         params = [("client", "gtx"), ("sl", "en"), ("tl", "pl"), ("dt", "t"), ("dt", "bd"),
                   ("dj", "1"), ("q", text)]
-        r = self._s.get("https://translate.googleapis.com/translate_a/single",
-                        params=params, timeout=8)
+        r = self._session().get("https://translate.googleapis.com/translate_a/single",
+                                params=params, timeout=8)
         r.raise_for_status()
         return parse_google(r.json())
 
@@ -92,10 +99,10 @@ class Translator:
         if not key:
             raise RuntimeError("no DeepL API key in the settings")
         host = "api-free.deepl.com" if key.endswith(":fx") else "api.deepl.com"
-        r = self._s.post(f"https://{host}/v2/translate",
-                         headers={"Authorization": f"DeepL-Auth-Key {key}"},
-                         data={"text": text, "source_lang": "EN", "target_lang": "PL"},
-                         timeout=10)
+        r = self._session().post(f"https://{host}/v2/translate",
+                                 headers={"Authorization": f"DeepL-Auth-Key {key}"},
+                                 data={"text": text, "source_lang": "EN", "target_lang": "PL"},
+                                 timeout=10)
         r.raise_for_status()
         tr = Translation(r.json()["translations"][0]["text"], provider="DeepL")
         if len(text.split()) <= 3:  # dictionary alternatives from Google
@@ -106,10 +113,16 @@ class Translator:
         return tr
 
     def _mymemory(self, text: str) -> Translation:
-        r = self._s.get("https://api.mymemory.translated.net/get",
-                        params={"q": text[:500], "langpair": "en|pl"}, timeout=8)
+        r = self._session().get("https://api.mymemory.translated.net/get",
+                                params={"q": text[:500], "langpair": "en|pl"}, timeout=8)
         r.raise_for_status()
-        return Translation(r.json()["responseData"]["translatedText"], provider="MyMemory")
+        j = r.json()
+        if j.get("responseStatus") != 200:
+            raise RuntimeError(j.get("responseDetails") or f"MyMemory status {j.get('responseStatus')}")
+        translated = (j.get("responseData") or {}).get("translatedText", "").strip()
+        if not translated:
+            raise RuntimeError("MyMemory returned empty translation")
+        return Translation(translated, provider="MyMemory")
 
 
 def parse_google(j: dict) -> Translation:

@@ -103,10 +103,18 @@ class Phonetics:
         self._dict: dict[str, list[str]] = {}
         self._ready = threading.Event()
         self._online_cache: OrderedDict[str, OnlinePron | None] = OrderedDict()
-        self._session = requests.Session()
-        self._session.headers["User-Agent"] = "pdf-en-pl-tooltip/1.0"
+        self._online_lock = threading.Lock()
+        self._local = threading.local()
         threading.Thread(target=self._load, args=(dict_path,), daemon=True,
                          name="cmudict").start()
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = requests.Session()
+            s.headers["User-Agent"] = "pdf-en-pl-tooltip/1.0"
+            self._local.session = s
+        return s
 
     def _load(self, path: str) -> None:
         try:
@@ -162,12 +170,13 @@ class Phonetics:
     # --- online ----------------------------------------------------------
     def online(self, word: str) -> OnlinePron | None:
         key = word.lower()
-        if key in self._online_cache:
-            self._online_cache.move_to_end(key)
-            return self._online_cache[key]
+        with self._online_lock:
+            if key in self._online_cache:
+                self._online_cache.move_to_end(key)
+                return self._online_cache[key]
         res = None
         try:
-            r = self._session.get(
+            r = self._session().get(
                 f"https://api.dictionaryapi.dev/api/v2/entries/en/{requests.utils.quote(key)}",
                 timeout=6)
             if r.status_code == 200:
@@ -175,9 +184,10 @@ class Phonetics:
         except (requests.RequestException, ValueError):
             log.info("dictionaryapi: no response for %r", key)
             return None  # network error: don't cache it
-        self._online_cache[key] = res
-        if len(self._online_cache) > 500:
-            self._online_cache.popitem(last=False)
+        with self._online_lock:
+            self._online_cache[key] = res
+            if len(self._online_cache) > 500:
+                self._online_cache.popitem(last=False)
         return res
 
     @staticmethod

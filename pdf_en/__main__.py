@@ -40,7 +40,7 @@ def _toast_and_exit(on: bool) -> None:
 
     root = tk.Tk()
     root.withdraw()
-    show_toast(root, on, Config().get("theme", "light"), on_done=root.quit)
+    show_toast(root, on, Config().get("theme", "auto"), on_done=root.quit)
     root.mainloop()
 
 

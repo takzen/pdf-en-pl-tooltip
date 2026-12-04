@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import ctypes
 import os
+import sys
 import time
+import winreg
 from ctypes import wintypes as wt
 
 from PIL import Image
@@ -305,6 +307,52 @@ def make_noactivate(tk_window_id: int) -> int:
     return hwnd
 
 
+def set_window_dark_mode(tk_window_id: int, dark: bool) -> None:
+    """Enables/disables the dark title bar on Windows 10/11 for a Tk window."""
+    hwnd = user32.GetParent(tk_window_id) or tk_window_id
+    val = ctypes.c_int(1 if dark else 0)
+    try:
+        dwm = ctypes.WinDLL("dwmapi")
+        # 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win11 / Win10 20H1+); 19 on older Win10
+        if dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 20, ctypes.byref(val), 4) != 0:
+            dwm.DwmSetWindowAttribute(wt.HWND(hwnd), 19, ctypes.byref(val), 4)
+    except OSError:
+        pass
+
+
+def system_uses_dark_theme() -> bool:
+    """True if Windows AppsUseLightTheme is 0 (dark mode)."""
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as k:
+            val, _ = winreg.QueryValueEx(k, "AppsUseLightTheme")
+            return val == 0
+    except OSError:
+        return False
+
+
+def set_app_dark_mode(theme: str) -> None:
+    """Sets Win32 context-menu dark mode (used by the pystray tray menu) on Win10 1903+."""
+    if sys.getwindowsversion().build < 18362:
+        return
+    # PreferredAppMode: 1 = AllowDark, 2 = ForceDark, 3 = ForceLight
+    mode = 2 if theme == "dark" else (3 if theme == "light" else 1)
+    try:
+        ux = ctypes.WinDLL("uxtheme")
+        set_pref = ux[135]
+        set_pref.argtypes = [ctypes.c_int]
+        set_pref.restype = ctypes.c_int
+        set_pref(mode)
+        flush = ux[136]
+        flush.argtypes = []
+        flush.restype = None
+        flush()
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
 def place_noactivate(hwnd: int, x: int, y: int, w: int, h: int) -> None:
     # HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW
     user32.SetWindowPos(hwnd, wt.HWND(-1), x, y, w, h, 0x0010 | 0x0040)
@@ -371,10 +419,15 @@ class Clipboard:
         try:
             user32.EmptyClipboard()
             for fmt, data in items:
+                if not data:
+                    continue
                 h = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
                 if not h:
                     continue
                 ptr = kernel32.GlobalLock(h)
+                if not ptr:
+                    kernel32.GlobalFree(h)
+                    continue
                 ctypes.memmove(ptr, data, len(data))
                 kernel32.GlobalUnlock(h)
                 if not user32.SetClipboardData(fmt, h):

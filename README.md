@@ -7,7 +7,7 @@ passage, and a small popup shows:
 
 - the **Polish translation** (for single words also the meanings grouped by part of speech),
 - the **IPA transcription**: British and American for words, American for whole phrases,
-- **▶ US / ▶ UK / ▶ slow** buttons that read the word or sentence aloud.
+- **▶ US / ▶ UK / ▶ AU / ▶ slow** buttons that read the word or sentence aloud, with selectable neural and Windows voices.
 
 ![popup](docs/popup.png)
 
@@ -56,9 +56,10 @@ haven't been tested yet.
 
 ## Installation
 
-Requirements: Windows 10/11 and Python 3.10+.
+Requirements: Windows 10/11 and [uv](https://docs.astral.sh/uv/) (which manages Python 3.10+ and `.venv` automatically).
 
-1. Run `setup.bat`. It creates `.venv`, installs the dependencies and puts a
+1. Run `setup.bat` (or `uv sync --no-dev` and `uv run --no-dev python -m pdf_en --shortcut`).
+   It creates `.venv`, installs the locked dependencies from `uv.lock` and puts a
    **PDF EN-PL** icon on your desktop.
 2. Open a PDF in your PDF viewer. `examples\sample_en.pdf` is there for a quick test.
 
@@ -72,7 +73,7 @@ The **PDF EN-PL** desktop icon works as a toggle:
 
 You can drag the icon onto the taskbar or into the Start menu. If it goes missing,
 recreate it from the tray menu (*Utwórz ikonę na pulpicie*) or with
-`.venv\Scripts\python.exe -m pdf_en --shortcut`.
+`uv run --no-dev python -m pdf_en --shortcut`.
 
 Other ways:
 
@@ -94,11 +95,16 @@ Other ways:
   background). **Right-click** it for the menu:
   - *Po najechaniu kursorem* (on hover): automatic / only while **Ctrl** is held / off.
     If automatic popups get in the way while you read, use the Ctrl mode;
-  - *Wymowa* (pronunciation): neural voice (online; falls back to the Windows voice when
-    offline) or Windows voice only; accent for "slow"; read aloud automatically;
+  - *Wymowa i głosy* (pronunciation & voices): neural voice (online; falls back to the
+    Windows voice when offline) or Windows voice only; multiple US, UK and extra
+    (AU/CA/IE) voices as well as installed Windows voices; accent for "slow"; read aloud
+    automatically;
   - *Tłumacz* (translator): Google (default, no key needed), DeepL (needs an API key),
     MyMemory;
-  - dark theme, work in all applications, start with Windows.
+  - *Motyw aplikacji* (theme): system (follows Windows dark/light mode), dark, or light;
+    work in all applications, start with Windows;
+  - *Ustawienia i głosy…* (also via the `⚙` icon on the popup): dark/light settings
+    window with live voice testing.
 
 ## Configuration
 
@@ -115,13 +121,14 @@ tray menu. After editing it, choose *Wczytaj ustawienia ponownie* (reload settin
 | `translator` | `"google"` | `google`, `deepl` or `mymemory` |
 | `deepl_api_key` | `""` | DeepL API key (free plan: 500,000 characters/month) |
 | `tts_engine` | `"auto"` | `auto` (Edge, Windows when offline), `edge` or `windows` |
-| `voice_us` / `voice_uk` | `en-US-AriaNeural` / `en-GB-SoniaNeural` | neural voices, e.g. `en-GB-RyanNeural` |
+| `voice_us` / `voice_uk` | `en-US-AriaNeural` / `en-GB-SoniaNeural` | neural voices, e.g. `en-US-AndrewNeural`, `en-GB-RyanNeural` |
+| `voice_extra` | `en-AU-NatashaNeural` | optional 3rd Edge voice button (e.g. AU/CA/IE; `""` hides the button) |
 | `windows_voice` | `""` | part of a Windows voice name, e.g. `Zira` |
 | `slow_rate` | `"-40%"` | speed of the "slow" button |
 | `auto_speak` | `false` | read aloud as soon as the popup appears |
 | `restore_clipboard` | `true` | restore the clipboard after copying a selection |
 | `online_dictionary` | `true` | British IPA from dictionaryapi.dev |
-| `theme`, `font_size` | `"light"`, `11` | popup appearance |
+| `theme`, `font_size` | `"auto"`, `11` | popup and settings appearance (`auto` follows Windows, `light`, `dark`) |
 
 ## What runs offline and what goes online
 
@@ -151,8 +158,9 @@ tray menu. After editing it, choose *Wczytaj ustawienia ponownie* (reload settin
 
 ```
 pdf_en/
-  app.py        - mouse tracking, popup logic, tray menu
-  popup.py      - the popup (Tkinter, a window that never takes focus)
+  app.py         - mouse tracking, popup logic, tray menu
+  popup.py       - the popup (Tkinter, a window that never takes focus)
+  settings_ui.py - dark/light settings and voice-testing window (Tkinter)
   ocr.py        - screen capture + Windows.Media.Ocr, picks the word under the cursor
   translate.py  - Google / DeepL / MyMemory, cleans up text copied from PDFs
   phonetics.py  - ARPAbet -> IPA (stress mark placed before the syllable), dictionaryapi.dev
@@ -162,11 +170,11 @@ pdf_en/
   desktop.py    - icon, desktop shortcut, on/off message, start with Windows
   __main__.py   - on/off toggle (named mutex + quit event)
   data/         - CMU Pronouncing Dictionary
-tests/          - unit tests: python -m unittest tests.test_logic
+tests/          - unit tests: uv run python -m unittest tests.test_logic
 ```
 
 Troubleshooting: the log is at `%APPDATA%\pdf_en\app.log`. For verbose logs, run
-`set PDF_EN_DEBUG=1` and then `.venv\Scripts\python.exe -m pdf_en` in a console.
+`set PDF_EN_DEBUG=1` and then `uv run --no-dev python -m pdf_en` in a console.
 
 ## License
 

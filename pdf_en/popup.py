@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from tkinter import font as tkfont
 
 from . import winapi
+from .config import resolve_theme
 from .phonetics import OnlinePron
+from .speech import extra_accent_label
 from .translate import Translation
 
 THEMES = {
@@ -37,6 +39,7 @@ class PopupState:
     phon_loading: bool = True
     translation: Translation | None = None
     error: str | None = None
+    copied: bool = False
 
 
 @dataclass
@@ -81,7 +84,7 @@ class Popup:
 
     @property
     def t(self) -> dict:
-        return THEMES.get(self.cfg.get("theme", "light"), THEMES["light"])
+        return THEMES.get(resolve_theme(self.cfg.get("theme", "auto")), THEMES["light"])
 
     # --- public API ------------------------------------------------------
     def show(self, state: PopupState, anchor: tuple[int, int, int, int], mode: str) -> None:
@@ -123,17 +126,19 @@ class Popup:
         body = tk.Frame(self.outer, bg=t["bg"], padx=int(12 * s), pady=int(9 * s))
         body.pack(fill="both", expand=True)
 
-        # header: source text + close button
+        # header: close button first so long unbroken text never pushes it off-screen
         head = tk.Frame(body, bg=t["bg"])
         head.pack(fill="x")
-        src = st.text if len(st.text) <= 280 else st.text[:277].rstrip() + "…"
-        tk.Label(head, text=src, bg=t["bg"], fg=t["fg"] if st.is_word else t["muted"],
-                 font=self.f_word if st.is_word else self.f_src, justify="left",
-                 anchor="w", wraplength=wrap - int(24 * s)).pack(side="left", fill="x")
         close = tk.Label(head, text="✕", bg=t["bg"], fg=t["muted"], font=self.f_src,
                          cursor="hand2", padx=4)
         close.pack(side="right", anchor="n")
         close.bind("<Button-1>", lambda e: self.actions.close_popup())
+        close.bind("<Enter>", lambda e: close.configure(fg=t["fg"]))
+        close.bind("<Leave>", lambda e: close.configure(fg=t["muted"]))
+        src = st.text if len(st.text) <= 280 else st.text[:277].rstrip() + "…"
+        tk.Label(head, text=src, bg=t["bg"], fg=t["fg"] if st.is_word else t["muted"],
+                 font=self.f_word if st.is_word else self.f_src, justify="left",
+                 anchor="w", wraplength=wrap - int(28 * s)).pack(side="left", fill="x")
 
         # IPA
         ipa_rows = self._ipa_rows()
@@ -157,7 +162,20 @@ class Popup:
         bar.pack(fill="x", pady=(int(6 * s), 0))
         self._button(bar, "▶ US", lambda: self.actions.speak("us", False))
         self._button(bar, "▶ UK", lambda: self.actions.speak("uk", False))
-        self._button(bar, "▶ wolno", lambda: self.actions.speak(self.cfg.get("accent", "us"), True))
+        extra_voice = self.cfg.get("voice_extra") or ""
+        if extra_voice:
+            lbl = extra_accent_label(extra_voice)
+            self._button(bar, f"▶ {lbl}", lambda: self.actions.speak("extra", False))
+        slow_acc = self.cfg.get("accent", "us")
+        if slow_acc == "extra" and not extra_voice:
+            slow_acc = "us"
+        self._button(bar, "▶ wolno", lambda a=slow_acc: self.actions.speak(a, True))
+        gear = tk.Label(bar, text="⚙", bg=t["bg"], fg=t["muted"], font=self.f_src,
+                        cursor="hand2", padx=4)
+        gear.pack(side="right")
+        gear.bind("<Button-1>", lambda e: self.actions.open_settings())
+        gear.bind("<Enter>", lambda e: gear.configure(fg=t["fg"]))
+        gear.bind("<Leave>", lambda e: gear.configure(fg=t["muted"]))
 
         tk.Frame(body, bg=t["sep"], height=1).pack(fill="x", pady=(int(8 * s), int(6 * s)))
 
@@ -174,20 +192,25 @@ class Popup:
             tk.Label(body, text=tr.text, bg=t["bg"], fg=t["tr"],
                      font=self.f_tr_long if long_text else self.f_tr, justify="left",
                      anchor="w", wraplength=wrap).pack(fill="x")
-            for pos, terms in tr.alternatives[:5]:
+            alts = tr.alternatives[:5]
+            pos_w = max(8, min(14, max((len(p) for p, _ in alts), default=8)))
+            for pos, terms in alts:
                 row = tk.Frame(body, bg=t["bg"])
                 row.pack(fill="x", pady=(int(3 * s), 0))
                 tk.Label(row, text=pos, bg=t["bg"], fg=t["muted"], font=self.f_pos,
-                         anchor="nw", width=8).pack(side="left", anchor="n")
+                         anchor="nw", width=pos_w).pack(side="left", anchor="n")
                 tk.Label(row, text=", ".join(terms), bg=t["bg"], fg=t["fg"], font=self.f_alt,
                          justify="left", anchor="w",
-                         wraplength=wrap - int(70 * s)).pack(side="left", fill="x")
+                         wraplength=wrap - int((pos_w * 7 + 16) * s)).pack(side="left", fill="x")
             foot = tk.Frame(body, bg=t["bg"])
             foot.pack(fill="x", pady=(int(7 * s), 0))
-            copy = tk.Label(foot, text="Kopiuj tłumaczenie", bg=t["bg"], fg=t["muted"],
+            copy_text = "Skopiowano ✓" if st.copied else "Kopiuj tłumaczenie"
+            copy = tk.Label(foot, text=copy_text, bg=t["bg"], fg=t["muted"],
                             font=self.f_small, cursor="hand2")
             copy.pack(side="left")
             copy.bind("<Button-1>", lambda e: self._copy(tr.text, copy))
+            copy.bind("<Enter>", lambda e: copy.configure(fg=t["fg"]))
+            copy.bind("<Leave>", lambda e: copy.configure(fg=t["muted"]))
             tk.Label(foot, text=tr.provider, bg=t["bg"], fg=t["muted"],
                      font=self.f_small).pack(side="right")
         self._place()
@@ -222,6 +245,8 @@ class Popup:
     def _copy(self, text: str, label: tk.Label) -> None:
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
+        if self.state is not None:
+            self.state.copied = True
         label.configure(text="Skopiowano ✓")
 
     def _place(self) -> None:

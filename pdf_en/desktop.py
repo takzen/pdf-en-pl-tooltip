@@ -11,6 +11,7 @@ import winreg
 from tkinter import font as tkfont
 
 from . import winapi
+from .config import resolve_theme
 
 log = logging.getLogger(__name__)
 
@@ -23,20 +24,22 @@ RUN_NAME = "PDF_EN_PL_Tooltip"
 
 
 # --- icon --------------------------------------------------------------------
-def make_icon(size: int = 64):
-    """A blue tile reading EN / PL (used for the tray icon and the shortcut)."""
+def make_icon(size: int = 64, enabled: bool = True):
+    """A blue (or dimmed slate when paused) tile reading EN / PL."""
     from PIL import Image, ImageDraw, ImageFont
 
     k = size / 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((2 * k, 2 * k, 62 * k, 62 * k), radius=12 * k, fill=(37, 99, 235, 255))
+    bg = (37, 99, 235, 255) if enabled else (100, 116, 139, 255)
+    pl_fg = (255, 214, 102, 255) if enabled else (203, 213, 225, 255)
+    d.rounded_rectangle((2 * k, 2 * k, 62 * k, 62 * k), radius=12 * k, fill=bg)
     try:
         f = ImageFont.truetype("segoeuib.ttf", int(22 * k))
     except OSError:
         f = ImageFont.load_default()
     d.text((32 * k, 19 * k), "EN", font=f, fill="white", anchor="mm")
-    d.text((32 * k, 44 * k), "PL", font=f, fill=(255, 214, 102, 255), anchor="mm")
+    d.text((32 * k, 44 * k), "PL", font=f, fill=pl_fg, anchor="mm")
     return img
 
 
@@ -115,14 +118,15 @@ TOAST_THEMES = {
 }
 
 
-def show_toast(root: tk.Misc, on: bool, theme: str = "light", duration_ms: int = 2200,
+def show_toast(root: tk.Misc, on: bool, theme: str = "auto", duration_ms: int = 2200,
                on_done=None) -> None:
     """A short "on"/"off" message above the clock that doesn't steal focus.
     (The message text is Polish: that is the app's UI language.)"""
-    t = TOAST_THEMES.get(theme, TOAST_THEMES["light"])
+    t = TOAST_THEMES.get(resolve_theme(theme), TOAST_THEMES["light"])
     top = tk.Toplevel(root)
     top.overrideredirect(True)
     top.attributes("-topmost", True)
+    top.attributes("-alpha", 0.0)
     top.geometry("+-32000+-32000")
     outer = tk.Frame(top, bg=t["border"], padx=1, pady=1)
     outer.pack()
@@ -146,9 +150,11 @@ def show_toast(root: tk.Misc, on: bool, theme: str = "light", duration_ms: int =
     left, wtop, right, bottom = winapi.primary_work_area()
     margin = int(16 * winapi.monitor_scale(right - 1, bottom - 1))
     top.geometry(f"{w}x{h}+{right - w - margin}+{bottom - h - margin}")
+    top.attributes("-alpha", 1.0)
 
     def done():
-        top.destroy()
+        if top.winfo_exists():
+            top.destroy()
         if on_done:
             on_done()
 

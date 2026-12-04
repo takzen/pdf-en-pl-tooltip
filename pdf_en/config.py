@@ -32,9 +32,10 @@ DEFAULTS: dict = {
     "translator": "google",          # google | deepl | mymemory
     "deepl_api_key": "",
     "tts_engine": "auto",            # auto (Edge, Windows when offline) | edge | windows
-    "accent": "us",                  # default accent for "slow" and auto-speak
+    "accent": "us",                  # default accent for "slow" and auto-speak (us | uk | extra)
     "voice_us": "en-US-AriaNeural",
     "voice_uk": "en-GB-SoniaNeural",
+    "voice_extra": "en-AU-NatashaNeural",  # optional 3rd Edge voice ("" disables 3rd button)
     "windows_voice": "",             # part of a voice name, e.g. "Zira"
     "slow_rate": "-40%",
     "auto_speak": False,             # read aloud as soon as the popup appears
@@ -42,9 +43,17 @@ DEFAULTS: dict = {
     "max_selection_chars": 1500,
     "max_ipa_words": 25,
     "online_dictionary": True,       # British IPA from dictionaryapi.dev
-    "theme": "light",                # light | dark
+    "theme": "auto",                 # auto (Windows) | light | dark
     "font_size": 11,
 }
+
+
+def resolve_theme(theme: str | None) -> str:
+    """Resolves 'auto' / 'light' / 'dark' to 'light' or 'dark'."""
+    if theme in ("light", "dark"):
+        return theme
+    from . import winapi
+    return "dark" if winapi.system_uses_dark_theme() else "light"
 
 
 class Config:
@@ -75,6 +84,13 @@ class Config:
     def set(self, key: str, value) -> None:
         with self._lock:
             self._data[key] = value
+        self.save()
+
+    def update(self, values: dict) -> None:
+        with self._lock:
+            for k, v in values.items():
+                if k in DEFAULTS:
+                    self._data[k] = v
         self.save()
 
     def save(self) -> None:

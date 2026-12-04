@@ -1,0 +1,36 @@
+[project]
+name = "pdf-en"
+version = "1.1.0"
+description = "Instant English-to-Polish translation, IPA transcription and pronunciation for text in PDF viewers."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "pillow>=10",
+    "pystray>=0.19",
+    "requests>=2.31",
+    "edge-tts>=6.1",
+    "winrt-runtime>=2.0",
+    "winrt-Windows.Foundation",
+    "winrt-Windows.Foundation.Collections",
+    "winrt-Windows.Globalization",
+    "winrt-Windows.Graphics.Imaging",
+    "winrt-Windows.Media.Ocr",
+    "winrt-Windows.Media.SpeechSynthesis",
+    "winrt-Windows.Storage.Streams",
+]
+
+[project.scripts]
+pdf-en = "pdf_en.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pyflakes>=3.2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["pdf_en"]

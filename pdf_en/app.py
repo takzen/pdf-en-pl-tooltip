@@ -14,10 +14,17 @@ import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 
 from . import desktop, winapi
-from .config import APP_DIR, CONFIG_PATH, Config
+from .config import APP_DIR, CONFIG_PATH, Config, resolve_theme
 from .phonetics import Phonetics
 from .popup import Popup, PopupState
-from .speech import Speech
+from .settings_ui import SettingsWindow
+from .speech import (
+    EDGE_VOICES_EXTRA,
+    EDGE_VOICES_UK,
+    EDGE_VOICES_US,
+    Speech,
+    list_windows_voices,
+)
 from .translate import Translator, clean_selection
 
 log = logging.getLogger(__name__)
@@ -44,7 +51,11 @@ class App:
         self.translator = Translator(self.cfg)
         self.phon = Phonetics(DICT_PATH)
         self.speech = Speech(self.cfg)
+        winapi.set_app_dark_mode(resolve_theme(self.cfg.get("theme", "auto")))
         self.popup = Popup(self.root, self.cfg, self)
+        self.settings_ui = SettingsWindow(
+            self.root, self.cfg, self.speech, on_apply=self._on_settings_applied
+        )
         self.ocr = None
         try:
             from .ocr import Ocr
@@ -69,7 +80,7 @@ class App:
             desktop.set_autostart(True)  # refresh the command after an update/move
         if self.show_toast:
             self.root.after(300, lambda: desktop.show_toast(
-                self.root, True, self.cfg.get("theme", "light")))
+                self.root, True, self.cfg.get("theme", "auto")))
         self.root.after(30, self._pump)
         log.info("Started. Settings: %s", CONFIG_PATH)
         self.root.mainloop()
@@ -260,14 +271,33 @@ class App:
         self.popup.hide()
         self.speech.stop()
 
+    def open_settings(self) -> None:
+        self.settings_ui.show()
+
     # --- tray menu actions -----------------------------------------------
+    def _on_open_settings(self) -> None:
+        self.settings_ui.show()
+
+    def _on_settings_applied(self) -> None:
+        self._on_theme_changed()
+        self.tray.update_icon()
+
+    def _on_enabled_changed(self) -> None:
+        self.tray.update_icon()
+
     def _on_theme_changed(self) -> None:
+        winapi.set_app_dark_mode(resolve_theme(self.cfg.get("theme", "auto")))
         self.popup.rebuild_theme()
+        self.settings_ui.refresh_theme()
+        self.speech.reset_backoff()
 
     def _on_quit(self) -> None:
         self.monitor.stop()
-        self.speech.stop()
+        self.speech.shutdown()
         self.popup.hide()
+        self.settings_ui.close()
+        self.pool.shutdown(wait=False)
+        self.clip_pool.shutdown(wait=False)
         self.root.quit()
 
     def _on_shortcut_created(self, path) -> None:
@@ -403,33 +433,57 @@ class Tray:
         def radio(text, key, value, post=None):
             return Item(text, setter(key, value, post), checked=is_(key, value), radio=True)
 
-        def toggle_theme(icon, item):
-            cfg.set("theme", "light" if cfg.get("theme") == "dark" else "dark")
-            self.app.post("theme_changed")
+        def open_file(path: str):
+            def f(icon, item):
+                try:
+                    if os.path.exists(path):
+                        os.startfile(path)
+                except OSError:
+                    log.exception("Could not open %s", path)
+            return f
+
+        win_voice_items = [radio("Automatyczny (domyślny)", "windows_voice", "")]
+        for name, lang in list_windows_voices():
+            win_voice_items.append(radio(f"{name} ({lang})", "windows_voice", name))
 
         menu = Menu(
-            Item("Włączony", toggle("enabled"), checked=lambda i: cfg.get("enabled"),
-                 default=True),
+            Item("Włączony", toggle("enabled", post="enabled_changed"),
+                 checked=lambda i: cfg.get("enabled"), default=True),
+            Item("Ustawienia i głosy…", lambda icon, item: self.app.post("open_settings")),
+            Menu.SEPARATOR,
             Item("Po najechaniu kursorem", Menu(
                 radio("Automatycznie (po zatrzymaniu kursora)", "hover_mode", "auto"),
                 radio("Tylko z wciśniętym Ctrl", "hover_mode", "ctrl"),
                 radio("Wyłączone", "hover_mode", "off"))),
             Item("Tłumacz zaznaczony tekst", toggle("selection"),
                  checked=lambda i: cfg.get("selection")),
-            Item("Wymowa", Menu(
-                radio("Głos neuronowy (online; offline: Windows)", "tts_engine", "auto"),
+            Item("Wymowa i głosy", Menu(
+                radio("Automatycznie (Edge online, Windows offline)", "tts_engine", "auto"),
+                radio("Tylko Edge (neuralny, online)", "tts_engine", "edge"),
                 radio("Tylko głos Windows (offline)", "tts_engine", "windows"),
                 Menu.SEPARATOR,
-                radio("Wolno: akcent amerykański", "accent", "us"),
-                radio("Wolno: akcent brytyjski", "accent", "uk"),
+                Item("Głos US (Edge)", Menu(*(
+                    radio(lbl, "voice_us", val) for val, lbl in EDGE_VOICES_US))),
+                Item("Głos UK (Edge)", Menu(*(
+                    radio(lbl, "voice_uk", val) for val, lbl in EDGE_VOICES_UK))),
+                Item("Dodatkowy głos (Edge)", Menu(*(
+                    radio(lbl, "voice_extra", val) for val, lbl in EDGE_VOICES_EXTRA))),
+                Item("Głos Windows (offline)", Menu(*win_voice_items)),
+                Menu.SEPARATOR,
+                radio("Wolno: akcent amerykański (US)", "accent", "us"),
+                radio("Wolno: akcent brytyjski (UK)", "accent", "uk"),
+                radio("Wolno: dodatkowy głos", "accent", "extra"),
                 Menu.SEPARATOR,
                 Item("Czytaj automatycznie", toggle("auto_speak"),
                      checked=lambda i: cfg.get("auto_speak")))),
             Item("Tłumacz", Menu(
                 radio("Google (bez klucza)", "translator", "google"),
-                radio("DeepL (klucz w config.json)", "translator", "deepl"),
+                radio("DeepL (klucz w ustawieniach)", "translator", "deepl"),
                 radio("MyMemory", "translator", "mymemory"))),
-            Item("Ciemny motyw", toggle_theme, checked=lambda i: cfg.get("theme") == "dark"),
+            Item("Motyw aplikacji", Menu(
+                radio("Systemowy (Windows)", "theme", "auto", post="theme_changed"),
+                radio("Ciemny (Dark)", "theme", "dark", post="theme_changed"),
+                radio("Jasny (Light)", "theme", "light", post="theme_changed"))),
             Item("Działaj we wszystkich programach", toggle("all_apps"),
                  checked=lambda i: cfg.get("all_apps")),
             Item("Uruchamiaj z Windows",
@@ -437,17 +491,37 @@ class Tray:
                  checked=lambda i: desktop.autostart_enabled()),
             Item("Utwórz ikonę na pulpicie (włącz/wyłącz)", self._shortcut),
             Menu.SEPARATOR,
-            Item("Otwórz ustawienia (config.json)", lambda icon, item: os.startfile(CONFIG_PATH)),
+            Item("Otwórz ustawienia (config.json)", open_file(CONFIG_PATH)),
             Item("Wczytaj ustawienia ponownie", lambda icon, item: (
-                cfg.reload(), self.app.post("theme_changed"))),
-            Item("Otwórz log", lambda icon, item: os.startfile(os.path.join(APP_DIR, "app.log"))),
+                cfg.reload(), self.app.post("settings_applied"))),
+            Item("Otwórz log", open_file(os.path.join(APP_DIR, "app.log"))),
             Menu.SEPARATOR,
             Item("Zakończ", self._quit),
         )
-        self.icon = pystray.Icon("pdf_en", desktop.make_icon(),
-                                 "PDF EN→PL: tłumaczenie i wymowa", menu)
+        enabled = bool(cfg.get("enabled", True))
+        self.icon = pystray.Icon(
+            "pdf_en",
+            desktop.make_icon(enabled=enabled),
+            self._tooltip(enabled),
+            menu,
+        )
         self._thread = threading.Thread(target=self.icon.run, daemon=True, name="tray")
         self._thread.start()
+
+    @staticmethod
+    def _tooltip(enabled: bool) -> str:
+        return ("PDF EN→PL: tłumaczenie i wymowa" if enabled
+                else "PDF EN→PL (wstrzymany)")
+
+    def update_icon(self) -> None:
+        if self.icon is None:
+            return
+        enabled = bool(self.app.cfg.get("enabled", True))
+        try:
+            self.icon.icon = desktop.make_icon(enabled=enabled)
+            self.icon.title = self._tooltip(enabled)
+        except Exception:  # noqa: BLE001
+            pass
 
     def stop(self) -> None:
         if self.icon is not None:
