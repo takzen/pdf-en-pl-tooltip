@@ -1,0 +1,241 @@
+"""Dymek z tłumaczeniem, IPA i przyciskami wymowy (Tkinter).
+
+Okno jest "no-activate": kliknięcie w nie nie zabiera fokusu PDF-XChange,
+więc zaznaczenie w dokumencie zostaje. Ukrywanie = przezroczystość 0 + wyniesienie
+poza ekran (Tk nie woła wtedy ShowWindow, które aktywowałoby okno).
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from dataclasses import dataclass
+from tkinter import font as tkfont
+
+from . import winapi
+from .phonetics import OnlinePron
+from .translate import Translation
+
+THEMES = {
+    "light": dict(bg="#FFFFFF", border="#C4CBD3", fg="#1F2328", muted="#656D76",
+                  ipa="#7A3EC8", tr="#0B3D91", btn="#EEF1F4", btn_hover="#DCE3EA",
+                  btn_fg="#1F2328", err="#C62828", sep="#E3E7EB"),
+    "dark": dict(bg="#1F2329", border="#3B424C", fg="#E6EDF3", muted="#9AA3AD",
+                 ipa="#C6A0FF", tr="#9CCBFF", btn="#2C333C", btn_hover="#3A434E",
+                 btn_fg="#E6EDF3", err="#FF8A80", sep="#30363D"),
+}
+# Dymek bywa widoczny na zrzucie do OCR, ale nie przeszkadza: zanim kursor
+# zatrzyma się nad innym słowem, dymek trybu "hover" jest już schowany, a słowo
+# wybieramy tylko spod samego kursora.
+VISIBLE_ALPHA = 1.0
+
+
+@dataclass
+class PopupState:
+    text: str
+    is_word: bool
+    ipa_offline: str | None = None
+    online: OnlinePron | None = None
+    phon_loading: bool = True
+    translation: Translation | None = None
+    error: str | None = None
+
+
+@dataclass
+class Geometry:
+    x: int = -32000
+    y: int = -32000
+    w: int = 0
+    h: int = 0
+    anchor: tuple[int, int, int, int] = (0, 0, 0, 0)
+    scale: float = 1.0
+
+
+class Popup:
+    def __init__(self, root: tk.Tk, cfg, actions) -> None:
+        self.root, self.cfg, self.actions = root, cfg, actions
+        self.top = tk.Toplevel(root)
+        self.top.overrideredirect(True)
+        self.top.attributes("-topmost", True)
+        self.top.attributes("-alpha", 0.0)
+        self.top.geometry("1x1+-32000+-32000")
+        self.top.update_idletasks()
+        self.hwnd = winapi.make_noactivate(self.top.winfo_id())
+        self.visible = False
+        self.mode: str | None = None
+        self.state: PopupState | None = None
+        self.geo = Geometry()
+        self.outer: tk.Frame | None = None
+        self._fonts()
+
+    # --- wygląd ----------------------------------------------------------
+    def _fonts(self) -> None:
+        size = int(self.cfg.get("font_size", 11))
+        fam = "Segoe UI"
+        self.f_word = tkfont.Font(family=fam, size=size + 4, weight="bold")
+        self.f_src = tkfont.Font(family=fam, size=size)
+        self.f_ipa = tkfont.Font(family=fam, size=size + 1)
+        self.f_tr = tkfont.Font(family=fam, size=size + 2, weight="bold")
+        self.f_tr_long = tkfont.Font(family=fam, size=size + 1)
+        self.f_small = tkfont.Font(family=fam, size=max(size - 2, 8))
+        self.f_alt = tkfont.Font(family=fam, size=size)
+        self.f_pos = tkfont.Font(family=fam, size=max(size - 1, 8), slant="italic")
+
+    @property
+    def t(self) -> dict:
+        return THEMES.get(self.cfg.get("theme", "light"), THEMES["light"])
+
+    # --- publiczne API ---------------------------------------------------
+    def show(self, state: PopupState, anchor: tuple[int, int, int, int], mode: str) -> None:
+        self.state, self.mode = state, mode
+        self.geo.anchor = anchor
+        self.geo.scale = winapi.monitor_scale(anchor[0], anchor[3])
+        self.render()
+
+    def hide(self) -> None:
+        if not self.visible:
+            return
+        self.visible = False
+        self.mode = None
+        self.top.attributes("-alpha", 0.0)
+        self.top.geometry("+-32000+-32000")
+        self.geo.x = self.geo.y = -32000
+
+    def contains(self, x: int, y: int, margin: int = 0) -> bool:
+        g = self.geo
+        return (self.visible and g.x - margin <= x <= g.x + g.w + margin
+                and g.y - margin <= y <= g.y + g.h + margin)
+
+    def rebuild_theme(self) -> None:
+        self._fonts()
+        if self.visible:
+            self.render()
+
+    # --- budowa zawartości -----------------------------------------------
+    def render(self) -> None:
+        st, t = self.state, self.t
+        if st is None:
+            return
+        s = self.geo.scale
+        wrap = int(430 * s)
+        if self.outer is not None:
+            self.outer.destroy()
+        self.outer = tk.Frame(self.top, bg=t["border"], padx=1, pady=1)
+        self.outer.pack(fill="both", expand=True)
+        body = tk.Frame(self.outer, bg=t["bg"], padx=int(12 * s), pady=int(9 * s))
+        body.pack(fill="both", expand=True)
+
+        # nagłówek: tekst źródłowy + zamknij
+        head = tk.Frame(body, bg=t["bg"])
+        head.pack(fill="x")
+        src = st.text if len(st.text) <= 280 else st.text[:277].rstrip() + "…"
+        tk.Label(head, text=src, bg=t["bg"], fg=t["fg"] if st.is_word else t["muted"],
+                 font=self.f_word if st.is_word else self.f_src, justify="left",
+                 anchor="w", wraplength=wrap - int(24 * s)).pack(side="left", fill="x")
+        close = tk.Label(head, text="✕", bg=t["bg"], fg=t["muted"], font=self.f_src,
+                         cursor="hand2", padx=4)
+        close.pack(side="right", anchor="n")
+        close.bind("<Button-1>", lambda e: self.actions.close_popup())
+
+        # IPA
+        ipa_rows = self._ipa_rows()
+        if ipa_rows:
+            box = tk.Frame(body, bg=t["bg"])
+            box.pack(fill="x", pady=(int(3 * s), 0))
+            for label, value in ipa_rows:
+                row = tk.Frame(box, bg=t["bg"])
+                row.pack(side="top" if not st.is_word else "left", anchor="w",
+                         padx=(0, int(14 * s)))
+                if label:
+                    tk.Label(row, text=label, bg=t["bg"], fg=t["muted"],
+                             font=self.f_small).pack(side="left", padx=(0, int(4 * s)))
+                tk.Label(row, text=f"/{value}/", bg=t["bg"], fg=t["ipa"], font=self.f_ipa,
+                         justify="left", anchor="w", wraplength=wrap).pack(side="left")
+        elif st.phon_loading and st.is_word:
+            tk.Label(body, text="…", bg=t["bg"], fg=t["muted"], font=self.f_ipa).pack(anchor="w")
+
+        # przyciski wymowy
+        bar = tk.Frame(body, bg=t["bg"])
+        bar.pack(fill="x", pady=(int(6 * s), 0))
+        self._button(bar, "▶ US", lambda: self.actions.speak("us", False))
+        self._button(bar, "▶ UK", lambda: self.actions.speak("uk", False))
+        self._button(bar, "▶ wolno", lambda: self.actions.speak(self.cfg.get("accent", "us"), True))
+
+        tk.Frame(body, bg=t["sep"], height=1).pack(fill="x", pady=(int(8 * s), int(6 * s)))
+
+        # tłumaczenie
+        if st.error:
+            tk.Label(body, text=st.error, bg=t["bg"], fg=t["err"], font=self.f_small,
+                     justify="left", anchor="w", wraplength=wrap).pack(fill="x")
+        elif st.translation is None:
+            tk.Label(body, text="Tłumaczę…", bg=t["bg"], fg=t["muted"], font=self.f_src,
+                     anchor="w").pack(fill="x")
+        else:
+            tr = st.translation
+            long_text = len(tr.text) > 80
+            tk.Label(body, text=tr.text, bg=t["bg"], fg=t["tr"],
+                     font=self.f_tr_long if long_text else self.f_tr, justify="left",
+                     anchor="w", wraplength=wrap).pack(fill="x")
+            for pos, terms in tr.alternatives[:5]:
+                row = tk.Frame(body, bg=t["bg"])
+                row.pack(fill="x", pady=(int(3 * s), 0))
+                tk.Label(row, text=pos, bg=t["bg"], fg=t["muted"], font=self.f_pos,
+                         anchor="nw", width=8).pack(side="left", anchor="n")
+                tk.Label(row, text=", ".join(terms), bg=t["bg"], fg=t["fg"], font=self.f_alt,
+                         justify="left", anchor="w",
+                         wraplength=wrap - int(70 * s)).pack(side="left", fill="x")
+            foot = tk.Frame(body, bg=t["bg"])
+            foot.pack(fill="x", pady=(int(7 * s), 0))
+            copy = tk.Label(foot, text="Kopiuj tłumaczenie", bg=t["bg"], fg=t["muted"],
+                            font=self.f_small, cursor="hand2")
+            copy.pack(side="left")
+            copy.bind("<Button-1>", lambda e: self._copy(tr.text, copy))
+            tk.Label(foot, text=tr.provider, bg=t["bg"], fg=t["muted"],
+                     font=self.f_small).pack(side="right")
+        self._place()
+
+    def _ipa_rows(self) -> list[tuple[str, str]]:
+        st = self.state
+        on = st.online
+        rows: list[tuple[str, str]] = []
+        if st.is_word:
+            if on and on.uk:
+                rows.append(("UK", on.uk))
+            # US: najpierw CMUdict - dane z Wiktionary bywają niespójne
+            # (np. błędne "prəˌnaʊnsiˈeɪʃən" oznaczone jako US)
+            us = st.ipa_offline or (on.us if on else None)
+            if us:
+                rows.append(("US", us))
+            if not rows and on and on.other:
+                rows.append(("", on.other))
+        elif st.ipa_offline:
+            rows.append(("US", st.ipa_offline))
+        return rows
+
+    def _button(self, parent, text, cmd) -> None:
+        t, s = self.t, self.geo.scale
+        b = tk.Label(parent, text=text, bg=t["btn"], fg=t["btn_fg"], font=self.f_small,
+                     padx=int(8 * s), pady=int(2 * s), cursor="hand2")
+        b.pack(side="left", padx=(0, int(5 * s)))
+        b.bind("<Button-1>", lambda e: cmd())
+        b.bind("<Enter>", lambda e: b.configure(bg=t["btn_hover"]))
+        b.bind("<Leave>", lambda e: b.configure(bg=t["btn"]))
+
+    def _copy(self, text: str, label: tk.Label) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        label.configure(text="Skopiowano ✓")
+
+    def _place(self) -> None:
+        self.top.update_idletasks()
+        w, h = self.outer.winfo_reqwidth(), self.outer.winfo_reqheight()
+        left, top, right, bottom = self.geo.anchor
+        wl, wtop, wr, wb = winapi.work_area(left, bottom)
+        gap = int(6 * self.geo.scale)
+        x = max(wl, min(left, wr - w))
+        y = bottom + gap
+        if y + h > wb:  # brak miejsca pod spodem: nad słowem/zaznaczeniem
+            y = max(wtop, top - gap - h)
+        self.geo.x, self.geo.y, self.geo.w, self.geo.h = x, y, w, h
+        self.top.geometry(f"{w}x{h}+{x}+{y}")
+        if not self.visible:
+            self.visible = True
+            self.top.attributes("-alpha", VISIBLE_ALPHA)
