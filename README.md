@@ -1,132 +1,149 @@
-# PDF EN→PL: tłumaczenie, IPA i wymowa w PDF-XChange
+# pdf-en-pl-tooltip
 
-Najedź kursorem na angielskie słowo albo zaznacz fragment tekstu w **PDF-XChange
-Viewer / Editor**, a obok pojawi się dymek z:
+Instant **English → Polish** translation, **IPA transcription** and **pronunciation** for
+text in **PDF-XChange Viewer / Editor**. Hover over a word or select a passage, and a
+small popup shows:
 
-- **tłumaczeniem na polski** (dla pojedynczych słów także znaczenia według części mowy),
-- **transkrypcją IPA** (brytyjską i amerykańską dla słów, amerykańską dla całych fraz),
-- przyciskami **▶ US / ▶ UK / ▶ wolno**, które czytają słowo lub zdanie na głos.
+- the **Polish translation** (for single words also the meanings grouped by part of speech),
+- the **IPA transcription**: British and American for words, American for whole phrases,
+- **▶ US / ▶ UK / ▶ slow** buttons that read the word or sentence aloud.
 
-![dymek](docs/dymek.png)
+![popup](docs/popup.png)
 
-## Dlaczego aplikacja, a nie wtyczka?
+> The app's user interface is in Polish, because it is meant for Polish speakers who are
+> learning English.
 
-PDF-XChange Viewer (wersja 2.5, ostatnia z 2017 r.) **nie obsługuje własnych wtyczek**.
-Producent pisze o tym wprost w swojej bazie wiedzy. Dlatego jest to mała aplikacja
-w zasobniku systemowym, która działa *obok* PDF-XChange:
+## Why a companion app and not a plugin?
 
-| Akcja w PDF-XChange | Jak aplikacja pobiera tekst |
+PDF-XChange Viewer (2.5, the last release, from 2017) **does not support third-party
+plugins**, as the vendor confirms in its knowledge base. So this is a small Windows tray
+app that runs *alongside* PDF-XChange:
+
+| Action in PDF-XChange | How the app gets the text |
 |---|---|
-| zaznaczenie tekstu myszą lub dwuklik na słowie | wysyła Ctrl+C do PDF-XChange, odczytuje tekst i **przywraca poprzednią zawartość schowka** |
-| zatrzymanie kursora nad słowem | robi zrzut małego fragmentu ekranu i rozpoznaje słowo **wbudowanym OCR Windows** (ok. 20–40 ms). Działa też ze skanami |
+| select text with the mouse, or double-click a word | sends Ctrl+C to PDF-XChange, reads the text, then **restores your previous clipboard** |
+| rest the cursor on a word | captures a small area of the screen and recognises the word with the **built-in Windows OCR** (about 20–40 ms). This also works on scanned PDFs |
 
-Dymek nie zabiera fokusu PDF-XChange, więc zaznaczenie w dokumencie zostaje.
+The popup never takes focus away from PDF-XChange, so your selection in the document
+stays where it is.
 
-## Instalacja
+## Installation
 
-Wymagania: Windows 10/11 i Python 3.10+.
+Requirements: Windows 10/11 and Python 3.10+.
 
-1. Uruchom `setup.bat`. Tworzy `.venv`, instaluje zależności i dodaje na pulpicie
-   ikonę **PDF EN-PL**.
-2. Otwórz PDF w PDF-XChange (do sprawdzenia możesz użyć `examples\przyklad_en.pdf`).
+1. Run `setup.bat`. It creates `.venv`, installs the dependencies and puts a
+   **PDF EN-PL** icon on your desktop.
+2. Open a PDF in PDF-XChange. `examples\sample_en.pdf` is there for a quick test.
 
-## Włączanie i wyłączanie
+## Turning it on and off
 
-Ikona **PDF EN-PL** na pulpicie działa jak przełącznik:
+The **PDF EN-PL** desktop icon works as a toggle:
 
-- **klik, gdy aplikacja jest wyłączona** → włącza ją. W rogu ekranu pojawia się
-  komunikat „włączony”, a w zasobniku przy zegarze niebieska ikona **EN/PL**;
-- **klik, gdy aplikacja działa** → wyłącza ją (komunikat „wyłączony”).
+- **click while the app is off** → it starts. A "włączony" (on) message appears in the
+  corner of the screen, and a blue **EN/PL** icon appears in the system tray;
+- **click while the app is running** → it stops (a "wyłączony" (off) message appears).
 
-Ikonę można przeciągnąć na pasek zadań albo do menu Start. Jeśli zniknie, odtworzysz ją
-z menu w zasobniku (*Utwórz ikonę na pulpicie*) albo poleceniem
+You can drag the icon onto the taskbar or into the Start menu. If it goes missing,
+recreate it from the tray menu (*Utwórz ikonę na pulpicie*) or with
 `.venv\Scripts\python.exe -m pdf_en --shortcut`.
 
-Inne sposoby:
+Other ways:
 
-- menu w zasobniku → **Zakończ**;
-- menu w zasobniku → **Uruchamiaj z Windows** (autostart przy logowaniu; tylko włącza,
-  nigdy nie wyłącza);
-- z wiersza poleceń: `run.pyw --start`, `run.pyw --stop` (bez argumentu działa jako
-  przełącznik), `--quiet` wyłącza komunikat w rogu ekranu.
+- tray menu → **Zakończ** (quit);
+- tray menu → **Uruchamiaj z Windows** (start with Windows). At logon it only starts the
+  app and never stops it;
+- command line: `run.pyw --start` or `run.pyw --stop`. With no argument it toggles.
+  Add `--quiet` to skip the on/off message.
 
-## Użycie
+## Usage
 
-- **Najechanie:** zatrzymaj kursor na słowie na ok. 0,7 s. Dymek zniknie, gdy odjedziesz
-  kursorem (ale możesz na niego najechać, żeby kliknąć ▶).
-- **Zaznaczenie:** włącz w PDF-XChange narzędzie **Zaznacz tekst** (ikona „T” na pasku
-  narzędzi) i zaznacz słowo, frazę lub zdanie. Działa też dwuklik na słowie.
-- **Zamknięcie dymka:** `Esc`, kliknięcie obok albo ✕.
-- Lewy klik na ikonie w zasobniku **wstrzymuje lub wznawia** tłumaczenie (aplikacja
-  dalej działa w tle). Prawy klik otwiera menu:
-  - *Po najechaniu kursorem*: automatycznie / tylko z wciśniętym **Ctrl** / wyłączone.
-    Jeśli automatyczne dymki przeszkadzają w czytaniu, wybierz tryb z Ctrl.
-  - *Wymowa*: głos neuronowy (online, z automatycznym przejściem na głos Windows, gdy
-    nie ma sieci) albo tylko głos Windows; akcent dla „wolno”; czytanie automatyczne.
-  - *Tłumacz*: Google (domyślnie, bez klucza), DeepL (wymaga klucza), MyMemory.
-  - ciemny motyw, praca we wszystkich programach, autostart.
+- **Hover:** rest the cursor on a word for about 0.7 s. The popup closes when you move
+  away, but you can move onto it to click ▶.
+- **Select:** in PDF-XChange, switch to the **Select Text** tool (the "T" icon in the
+  toolbar) and select a word, phrase or sentence. Double-clicking a word works too.
+- **Close the popup:** press `Esc`, click elsewhere, or click ✕.
+- **Left-click the tray icon** to pause or resume (the app keeps running in the
+  background). **Right-click** it for the menu:
+  - *Po najechaniu kursorem* (on hover): automatic / only while **Ctrl** is held / off.
+    If automatic popups get in the way while you read, use the Ctrl mode;
+  - *Wymowa* (pronunciation): neural voice (online; falls back to the Windows voice when
+    offline) or Windows voice only; accent for "slow"; read aloud automatically;
+  - *Tłumacz* (translator): Google (default, no key needed), DeepL (needs an API key),
+    MyMemory;
+  - dark theme, work in all applications, start with Windows.
 
-## Ustawienia
+## Configuration
 
-Plik: `%APPDATA%\pdf_en\config.json`. Otworzysz go z menu w zasobniku, a po edycji
-wybierz *Wczytaj ustawienia ponownie*.
+Settings are stored in `%APPDATA%\pdf_en\config.json`. You can open the file from the
+tray menu. After editing it, choose *Wczytaj ustawienia ponownie* (reload settings).
 
-| Klucz | Domyślnie | Opis |
+| Key | Default | Description |
 |---|---|---|
-| `hover_mode` | `"auto"` | `auto`, `ctrl` albo `off` |
-| `hover_delay_ms` | `700` | po ilu ms bez ruchu kursora pojawia się dymek |
-| `selection` | `true` | tłumaczenie zaznaczonego tekstu |
-| `target_processes` | `pdfxcview.exe`, `pdfxedit.exe` | w jakich programach działa aplikacja |
-| `all_apps` | `false` | `true` = działa w każdym programie |
-| `translator` | `"google"` | `google`, `deepl` albo `mymemory` |
-| `deepl_api_key` | `""` | klucz DeepL (darmowy plan: 500 tys. znaków/mies.) |
-| `tts_engine` | `"auto"` | `auto` (Edge, a bez sieci Windows), `edge` albo `windows` |
-| `voice_us` / `voice_uk` | `en-US-AriaNeural` / `en-GB-SoniaNeural` | głosy neuronowe, np. `en-GB-RyanNeural` |
-| `windows_voice` | `""` | fragment nazwy głosu Windows, np. `Zira` |
-| `slow_rate` | `"-40%"` | tempo przycisku „wolno” |
-| `auto_speak` | `false` | czytaj od razu po pokazaniu dymka |
-| `restore_clipboard` | `true` | przywracaj schowek po skopiowaniu zaznaczenia |
-| `online_dictionary` | `true` | IPA brytyjska z dictionaryapi.dev |
-| `theme`, `font_size` | `"light"`, `11` | wygląd dymka |
+| `hover_mode` | `"auto"` | `auto`, `ctrl` or `off` |
+| `hover_delay_ms` | `700` | how long the cursor must rest (ms) before the popup appears |
+| `selection` | `true` | translate selected text |
+| `target_processes` | `pdfxcview.exe`, `pdfxedit.exe` | programs the app works in |
+| `all_apps` | `false` | `true` = work in every program |
+| `translator` | `"google"` | `google`, `deepl` or `mymemory` |
+| `deepl_api_key` | `""` | DeepL API key (free plan: 500,000 characters/month) |
+| `tts_engine` | `"auto"` | `auto` (Edge, Windows when offline), `edge` or `windows` |
+| `voice_us` / `voice_uk` | `en-US-AriaNeural` / `en-GB-SoniaNeural` | neural voices, e.g. `en-GB-RyanNeural` |
+| `windows_voice` | `""` | part of a Windows voice name, e.g. `Zira` |
+| `slow_rate` | `"-40%"` | speed of the "slow" button |
+| `auto_speak` | `false` | read aloud as soon as the popup appears |
+| `restore_clipboard` | `true` | restore the clipboard after copying a selection |
+| `online_dictionary` | `true` | British IPA from dictionaryapi.dev |
+| `theme`, `font_size` | `"light"`, `11` | popup appearance |
 
-## Co działa offline, a co wysyła dane
+## What runs offline and what goes online
 
-| Funkcja | Źródło | Sieć |
+| Feature | Source | Network |
 |---|---|---|
-| rozpoznanie słowa pod kursorem | OCR Windows | **offline** |
-| IPA amerykańska | słownik CMU (ok. 126 tys. słów, w pakiecie) | **offline** |
-| IPA brytyjska | dictionaryapi.dev (dane z Wiktionary) | online, wysyła pojedyncze słowo |
-| tłumaczenie | Google Translate / DeepL / MyMemory | online, wysyła tekst |
-| głos neuronowy | usługa czytania na głos Microsoft Edge | online, wysyła tekst |
-| głos Windows | wbudowane głosy (David, Zira, Mark) | **offline** |
+| recognising the word under the cursor | Windows OCR | **offline** |
+| American IPA | CMU Pronouncing Dictionary (about 126k words, bundled) | **offline** |
+| British IPA | dictionaryapi.dev (Wiktionary data) | online, sends the single word |
+| translation | Google Translate / DeepL / MyMemory | online, sends the text |
+| neural voice | Microsoft Edge read-aloud service | online, sends the text |
+| Windows voice | built-in voices (David, Zira, Mark) | **offline** |
 
-## Ograniczenia
+## Limitations
 
-- Darmowy endpoint Google Translate i głosy Edge to **nieoficjalne** usługi. Mogą
-  kiedyś przestać działać. Wtedy zostają: MyMemory/DeepL i głos Windows.
-- Windows ma zainstalowane tylko amerykańskie głosy. Bez sieci przycisk ▶ UK czyta głosem
-  US, chyba że doinstalujesz angielski (Wielka Brytania) w *Ustawienia → Czas i język → Mowa*.
-- Kopie zaznaczeń trafiają do historii schowka Windows (Win+V), bo kopiuje je PDF-XChange.
-- IPA dla całych fraz składana jest słowo po słowie (bez redukcji w mowie ciągłej).
-  Słowa spoza słownika pokazywane są jako ‹słowo›.
+- The free Google Translate endpoint and the Edge voices are **unofficial** services and
+  may stop working at some point. If that happens, MyMemory/DeepL and the Windows voice
+  still work.
+- Windows ships with American English voices only. When offline, the ▶ UK button uses a
+  US voice unless you install English (United Kingdom) in
+  *Settings → Time & language → Speech*.
+- Copied selections show up in the Windows clipboard history (Win+V), because
+  PDF-XChange itself does the copying.
+- IPA for whole phrases is built word by word, without connected-speech reductions. Words
+  missing from the dictionary are shown as ‹word›.
 
-## Struktura
+## Project structure
 
 ```
 pdf_en/
-  app.py        - śledzenie myszy, logika dymka, menu w zasobniku, autostart
-  popup.py      - dymek (Tkinter, okno bez aktywacji)
-  ocr.py        - zrzut fragmentu ekranu + Windows.Media.Ocr, wybór słowa
-  translate.py  - Google / DeepL / MyMemory, czyszczenie tekstu z PDF
-  phonetics.py  - ARPAbet -> IPA (akcent przed sylabą), dictionaryapi.dev
-  speech.py     - Edge TTS / Windows TTS, odtwarzanie przez MCI, cache
-  winapi.py     - ctypes: kursor, okna, DPI, zrzut ekranu, schowek, Ctrl+C
-  config.py     - ustawienia JSON
-  desktop.py    - ikona, skrót na pulpicie, komunikat włączony/wyłączony, autostart
-  __main__.py   - przełącznik włącz/wyłącz (mutex + zdarzenie zamknięcia)
-  data/         - CMU Pronouncing Dictionary (licencja BSD, CMUDICT_LICENSE.txt)
-tests/          - testy jednostkowe: python -m unittest tests.test_logic
+  app.py        - mouse tracking, popup logic, tray menu
+  popup.py      - the popup (Tkinter, a window that never takes focus)
+  ocr.py        - screen capture + Windows.Media.Ocr, picks the word under the cursor
+  translate.py  - Google / DeepL / MyMemory, cleans up text copied from PDFs
+  phonetics.py  - ARPAbet -> IPA (stress mark placed before the syllable), dictionaryapi.dev
+  speech.py     - Edge TTS / Windows TTS, playback via MCI, audio cache
+  winapi.py     - ctypes: cursor, windows, DPI, screen capture, clipboard, Ctrl+C
+  config.py     - JSON settings
+  desktop.py    - icon, desktop shortcut, on/off message, start with Windows
+  __main__.py   - on/off toggle (named mutex + quit event)
+  data/         - CMU Pronouncing Dictionary
+tests/          - unit tests: python -m unittest tests.test_logic
 ```
 
-Diagnostyka: log w `%APPDATA%\pdf_en\app.log`. Szczegółowe logi: uruchom
-`set PDF_EN_DEBUG=1` i `.venv\Scripts\python.exe -m pdf_en` w konsoli.
+Troubleshooting: the log is at `%APPDATA%\pdf_en\app.log`. For verbose logs, run
+`set PDF_EN_DEBUG=1` and then `.venv\Scripts\python.exe -m pdf_en` in a console.
+
+## License
+
+[MIT](LICENSE) © 2026 takzen
+
+The bundled CMU Pronouncing Dictionary (`pdf_en/data/cmudict.dict`) is © Carnegie Mellon
+University and is distributed under its own BSD-style license
+([`pdf_en/data/CMUDICT_LICENSE.txt`](pdf_en/data/CMUDICT_LICENSE.txt)).
