@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import desktop, winapi
 from .config import APP_DIR, CONFIG_PATH, Config, resolve_theme
+from .offline import DiskCache, OfflineEngine
 from .phonetics import Phonetics
 from .popup import Popup, PopupState
 from .settings_ui import SettingsWindow
@@ -48,13 +49,19 @@ class App:
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="work")
         self.clip_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="clip")
         self._clipboard: winapi.Clipboard | None = None
-        self.translator = Translator(self.cfg)
+        self.offline = OfflineEngine()
+        self.disk_cache = DiskCache()
+        self.translator = Translator(self.cfg, offline=self.offline, disk_cache=self.disk_cache)
         self.phon = Phonetics(DICT_PATH)
         self.speech = Speech(self.cfg)
         winapi.set_app_dark_mode(resolve_theme(self.cfg.get("theme", "auto")))
         self.popup = Popup(self.root, self.cfg, self)
         self.settings_ui = SettingsWindow(
-            self.root, self.cfg, self.speech, on_apply=self._on_settings_applied
+            self.root,
+            self.cfg,
+            self.speech,
+            on_apply=self._on_settings_applied,
+            offline=self.offline,
         )
         self.ocr = None
         try:
@@ -94,7 +101,21 @@ class App:
             self.post("quit")
 
     def _warm_up(self) -> None:
-        """Opens HTTPS connections up front, so the first popup doesn't wait for DNS/TLS."""
+        """Prepares offline indexes/model and (when online) opens HTTPS connections up front."""
+        try:
+            if self.offline.dictionary.available():
+                self.offline.dictionary._ensure_indexes()
+        except Exception as e:  # noqa: BLE001
+            log.debug("Offline dictionary warm-up skipped: %s", e)
+
+        if self.cfg.get("offline_mode") or self.cfg.get("translator") == "offline":
+            try:
+                if self.offline.neural.available():
+                    self.offline.neural._ensure_loaded()
+            except Exception as e:  # noqa: BLE001
+                log.warning("Offline neural model warm-up failed: %s", e)
+            return
+
         try:
             self.translator.translate("hello")
             if self.cfg.get("online_dictionary", True):
@@ -240,7 +261,7 @@ class App:
     def _phonetics_job(self, text: str, is_word: bool):
         offline = self.phon.ipa_text(text, int(self.cfg.get("max_ipa_words", 25)))
         online = None
-        if is_word and self.cfg.get("online_dictionary", True):
+        if is_word and self.cfg.get("online_dictionary", True) and not self.cfg.get("offline_mode"):
             online = self.phon.online(text)  # None => the offline IPA is used
         return offline, online
 
@@ -294,10 +315,12 @@ class App:
         self.popup.rebuild_theme()
         self.settings_ui.refresh_theme(sync_from_cfg=True)
         self.speech.reset_backoff()
+        self.translator.reset_backoff()
 
     def _on_quit(self) -> None:
         self.monitor.stop()
         self.speech.shutdown()
+        self.disk_cache.close()
         self.popup.hide()
         self.settings_ui.close()
         self.pool.shutdown(wait=False)
@@ -489,9 +512,16 @@ class Tray:
                 Item("Czytaj automatycznie", toggle("auto_speak"),
                      checked=lambda i: cfg.get("auto_speak")))),
             Item("Tłumacz", Menu(
-                radio("Google (bez klucza)", "translator", "google"),
-                radio("DeepL (klucz w ustawieniach)", "translator", "deepl"),
-                radio("MyMemory", "translator", "mymemory"))),
+                radio("Google (bez klucza, fallback offline)", "translator", "google",
+                      post="settings_applied"),
+                radio("Offline (słownik + model lokalny)", "translator", "offline",
+                      post="settings_applied"),
+                radio("DeepL (klucz w ustawieniach)", "translator", "deepl",
+                      post="settings_applied"),
+                radio("MyMemory", "translator", "mymemory", post="settings_applied"))),
+            Item("Tryb całkowicie offline (bez sieci)",
+                 toggle("offline_mode", post="settings_applied"),
+                 checked=lambda i: cfg.get("offline_mode")),
             Item("Motyw aplikacji", Menu(
                 radio("Systemowy (Windows)", "theme", "auto", post="theme_changed"),
                 radio("Ciemny (Dark)", "theme", "dark", post="theme_changed"),
@@ -511,27 +541,32 @@ class Tray:
             Item("Zakończ", self._quit),
         )
         enabled = bool(cfg.get("enabled", True))
+        offline_mode = bool(cfg.get("offline_mode", False))
         self.icon = pystray.Icon(
             "pdf_en",
             desktop.make_icon(enabled=enabled),
-            self._tooltip(enabled),
+            self._tooltip(enabled, offline_mode),
             menu,
         )
         self._thread = threading.Thread(target=self.icon.run, daemon=True, name="tray")
         self._thread.start()
 
     @staticmethod
-    def _tooltip(enabled: bool) -> str:
-        return ("PDF EN→PL: tłumaczenie i wymowa" if enabled
-                else "PDF EN→PL (wstrzymany)")
+    def _tooltip(enabled: bool, offline_mode: bool = False) -> str:
+        if not enabled:
+            return "PDF EN→PL (wstrzymany)"
+        if offline_mode:
+            return "PDF EN→PL: tryb offline (bez sieci)"
+        return "PDF EN→PL: tłumaczenie i wymowa"
 
     def update_icon(self) -> None:
         if self.icon is None:
             return
         enabled = bool(self.app.cfg.get("enabled", True))
+        offline_mode = bool(self.app.cfg.get("offline_mode", False))
         try:
             self.icon.icon = desktop.make_icon(enabled=enabled)
-            self.icon.title = self._tooltip(enabled)
+            self.icon.title = self._tooltip(enabled, offline_mode)
         except Exception:  # noqa: BLE001
             pass
 

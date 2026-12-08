@@ -58,9 +58,10 @@ haven't been tested yet.
 
 Requirements: Windows 10/11 and [uv](https://docs.astral.sh/uv/) (which manages Python 3.10+ and `.venv` automatically).
 
-1. Run `setup.bat` (or `uv sync --no-dev` and `uv run --no-dev python -m pdf_en --shortcut`).
-   It creates `.venv`, installs the locked dependencies from `uv.lock` and puts a
-   **PDF EN-PL** icon on your desktop.
+1. Run `setup.bat` (or `uv sync --no-dev`, `uv run --no-dev python -m pdf_en --download-offline` and `uv run --no-dev python -m pdf_en --shortcut`).
+   It creates `.venv`, installs the locked dependencies from `uv.lock`, downloads the
+   local offline EN→PL dictionary + neural model (~81 MB, optional if you only want online
+   translation) and puts a **PDF EN-PL** icon on your desktop.
 2. Open a PDF in your PDF viewer. `examples\sample_en.pdf` is there for a quick test.
 
 ## Turning it on and off
@@ -99,8 +100,11 @@ Other ways:
     Windows voice when offline) or Windows voice only; multiple US, UK and extra
     (AU/CA/IE) voices as well as installed Windows voices; accent for "slow"; read aloud
     automatically;
-  - *Tłumacz* (translator): Google (default, no key needed), DeepL (needs an API key),
+  - *Tłumacz* (translator): Google (default, automatic offline fallback), **Offline**
+    (local WikDict EN→PL dictionary + CTranslate2 neural model), DeepL (needs an API key),
     MyMemory;
+  - *Tryb całkowicie offline (bez sieci)*: disables all network traffic (uses local
+    dictionary + neural translation, offline CMUdict IPA and Windows voices);
   - *Motyw aplikacji* (theme): system (follows Windows dark/light mode), dark, or light;
     work in all applications, start with Windows;
   - *Ustawienia i głosy…* (also via the `⚙` icon on the popup): dark/light settings
@@ -118,7 +122,8 @@ tray menu. After editing it, choose *Wczytaj ustawienia ponownie* (reload settin
 | `selection` | `true` | translate selected text |
 | `target_processes` | `[]` | extra programs on top of the [supported viewers](#supported-pdf-viewers), e.g. `["msedge.exe"]` |
 | `all_apps` | `false` | `true` = work in every program |
-| `translator` | `"google"` | `google`, `deepl` or `mymemory` |
+| `offline_mode` | `false` | `true` = 100% offline mode (zero network requests) |
+| `translator` | `"google"` | `google`, `offline`, `deepl` or `mymemory` (online translators fall back to `offline` automatically) |
 | `deepl_api_key` | `""` | DeepL API key (free plan: 500,000 characters/month) |
 | `tts_engine` | `"auto"` | `auto` (Edge, Windows when offline), `edge` or `windows` |
 | `voice_us` / `voice_uk` | `en-US-AriaNeural` / `en-GB-SoniaNeural` | neural voices, e.g. `en-US-AndrewNeural`, `en-GB-RyanNeural` |
@@ -132,14 +137,19 @@ tray menu. After editing it, choose *Wczytaj ustawienia ponownie* (reload settin
 
 ## What runs offline and what goes online
 
+The app works **100% offline** once the offline EN→PL pack (~81 MB) is installed (done automatically by `setup.bat`, `python -m pdf_en --download-offline`, or the *Pobierz* button in Settings). When online services fail, the app automatically falls back to offline translation and Windows voices.
+
 | Feature | Source | Network |
 |---|---|---|
 | recognising the word under the cursor | Windows OCR | **offline** |
 | American IPA | CMU Pronouncing Dictionary (about 126k words, bundled) | **offline** |
-| British IPA | dictionaryapi.dev (Wiktionary data) | online, sends the single word |
-| translation | Google Translate / DeepL / MyMemory | online, sends the text |
-| neural voice | Microsoft Edge read-aloud service | online, sends the text |
+| offline single-word translation & meanings | WikDict EN→PL SQLite (~97k headwords) | **offline** |
+| offline sentence & paragraph translation | Local CTranslate2 neural model (Argos EN→PL) | **offline** |
+| persistent translation cache | SQLite cache in `%APPDATA%\pdf_en\cache.sqlite3` | **offline** |
 | Windows voice | built-in voices (David, Zira, Mark) | **offline** |
+| online translation (optional) | Google Translate / DeepL / MyMemory | online (auto-fallback to offline) |
+| British IPA (optional) | dictionaryapi.dev (Wiktionary data) | online, sends the single word |
+| neural voice (optional) | Microsoft Edge read-aloud service | online (auto-fallback to Windows voice) |
 
 ## Limitations
 
@@ -162,7 +172,8 @@ pdf_en/
   popup.py       - the popup (Tkinter, a window that never takes focus)
   settings_ui.py - dark/light settings and voice-testing window (Tkinter)
   ocr.py        - screen capture + Windows.Media.Ocr, picks the word under the cursor
-  translate.py  - Google / DeepL / MyMemory, cleans up text copied from PDFs
+  translate.py  - Google / DeepL / MyMemory / Offline + disk cache, cleans PDF text
+  offline.py    - local WikDict EN->PL dictionary, CTranslate2 neural model & SQLite cache
   phonetics.py  - ARPAbet -> IPA (stress mark placed before the syllable), dictionaryapi.dev
   speech.py     - Edge TTS / Windows TTS, playback via MCI, audio cache
   winapi.py     - ctypes: cursor, windows, DPI, screen capture, clipboard, Ctrl+C

@@ -1,8 +1,11 @@
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
 from unittest import mock
+
+import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -10,6 +13,15 @@ from pdf_en import config as config_mod  # noqa: E402
 from pdf_en.app import App  # noqa: E402
 from pdf_en.config import Config, resolve_theme  # noqa: E402
 from pdf_en.ocr import OcrWord, clean_word, pick_word  # noqa: E402
+from pdf_en.offline import (  # noqa: E402
+    DiskCache,
+    OfflineDictionary,
+    OfflineEngine,
+    OfflineResult,
+    _extract_pos,
+    _lemma_candidates,
+    split_sentences,
+)
 from pdf_en.phonetics import Phonetics, arpabet_to_ipa, normalize_ipa  # noqa: E402
 from pdf_en.speech import (  # noqa: E402
     EDGE_VOICES_EXTRA,
@@ -268,6 +280,141 @@ class VoicesAndThemeTest(unittest.TestCase):
         # Matching result (req=2) clears selection_pending
         app._on_selection_text(2, (10, 10), (0, 0), None)
         self.assertFalse(app.selection_pending)
+
+
+class OfflineEngineTest(unittest.TestCase):
+    def test_split_sentences_preserves_abbreviations(self):
+        text = "Dr. Smith tested e.g. two cases. The second worked! Did it?"
+        self.assertEqual(
+            split_sentences(text),
+            ["Dr. Smith tested e.g. two cases.", "The second worked!", "Did it?"],
+        )
+
+    def test_lemma_candidates_and_pos_extraction(self):
+        self.assertIn("study", _lemma_candidates("studies"))
+        self.assertIn("run", _lemma_candidates("running"))
+        self.assertIn("play", _lemma_candidates("played"))
+        self.assertIn("author", _lemma_candidates("author's"))
+        self.assertEqual(_extract_pos("eng/bear__Noun__1"), "rzecz.")
+        self.assertEqual(_extract_pos("eng/bear__Verb__2"), "czas.")
+
+    def test_disk_cache_persists_across_instances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "cache.sqlite3")
+            c1 = DiskCache(db_path)
+            try:
+                c1.put("google|bear", "niedźwiedź", [("rzecz.", ["niedźwiedź", "miś"])], "Google")
+            finally:
+                c1.close()
+
+            c2 = DiskCache(db_path)
+            try:
+                hit = c2.get("google|bear")
+                self.assertEqual(hit, ("niedźwiedź", [("rzecz.", ["niedźwiedź", "miś"])], "Google"))
+            finally:
+                c2.close()
+
+    def test_offline_dictionary_exact_and_lemma_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "en-pl.sqlite3")
+            con = sqlite3.connect(db_path)
+            con.execute(
+                "CREATE TABLE translation(lexentry, sense_num, sense, written_rep TEXT, "
+                "trans_list, score, is_good, importance)"
+            )
+            con.execute(
+                "CREATE TABLE simple_translation(written_rep TEXT, trans_list, max_score, rel_importance)"
+            )
+            con.executemany(
+                "INSERT INTO translation VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    ("eng/bear__Noun__1", 1, "animal", "bear", "niedźwiedź | miś", 200.0, 1, 1.0),
+                    ("eng/bear__Verb__2", 1, "carry", "bear", "nosić | znosić", 120.0, 1, 1.0),
+                    ("eng/study__Noun__1", 1, "research", "study", "badanie | nauka", 150.0, 1, 1.0),
+                ],
+            )
+            con.commit()
+            con.close()
+            # Pad file slightly above 1024 bytes so available() treats it as valid
+            with open(db_path, "ab") as f:
+                f.write(b"\x00" * 0)  # sqlite header is already >= 4096 bytes
+
+            d = OfflineDictionary(db_path)
+            try:
+                primary, alts, exact = d.lookup("Bear")
+                self.assertTrue(exact)
+                self.assertEqual(primary, "niedźwiedź")
+                self.assertEqual(alts[0][0], "rzecz.")
+                self.assertEqual(alts[1][0], "czas.")
+
+                primary2, alts2, exact2 = d.lookup("studies")
+                self.assertFalse(exact2)
+                self.assertEqual(primary2, "badanie")
+                self.assertEqual(alts2[0][0], "rzecz.")
+            finally:
+                d.reset()
+
+    def test_translator_offline_mode_and_network_fallback(self):
+        class _FakeOffline(OfflineEngine):
+            def __init__(self):
+                pass
+
+            def status(self):
+                return {"dict_ready": True, "model_ready": True, "ready": True, "full_ready": True}
+
+            def translate(self, text: str):
+                return OfflineResult(f"pl:{text}", [], "Offline (model)")
+
+        # 1. Explicit offline_mode never calls online providers
+        cfg = TargetTest._Cfg(offline_mode=True, translator="google")
+        tr = Translator(cfg, offline=_FakeOffline())
+        google_called = False
+
+        def fail_google(text):
+            nonlocal google_called
+            google_called = True
+            raise AssertionError("Google should not be called in offline_mode")
+
+        tr._google = fail_google
+        res = tr.translate("hello world")
+        self.assertFalse(google_called)
+        self.assertEqual(res.text, "pl:hello world")
+        self.assertEqual(res.provider, "Offline (model)")
+
+        # 2. Online mode falls back to offline on network error and activates backoff
+        cfg2 = TargetTest._Cfg(offline_mode=False, translator="google")
+        tr2 = Translator(cfg2, offline=_FakeOffline())
+        attempts = 0
+
+        def net_err(text):
+            nonlocal attempts
+            attempts += 1
+            raise requests.ConnectionError("offline")
+
+        tr2._google = net_err
+        tr2._mymemory = net_err
+        r1 = tr2.translate("first sentence")
+        self.assertEqual(r1.text, "pl:first sentence")
+        first_attempts = attempts
+        self.assertGreaterEqual(first_attempts, 1)
+
+        # Second call during backoff goes straight to offline (0 extra network attempts)
+        r2 = tr2.translate("second sentence")
+        self.assertEqual(r2.text, "pl:second sentence")
+        self.assertEqual(attempts, first_attempts)
+
+    def test_speech_offline_mode_uses_windows_engine(self):
+        cfg = TargetTest._Cfg(offline_mode=True, tts_engine="auto")
+        sp = Speech.__new__(Speech)
+        sp.cfg = cfg
+        sp._lock = mock.MagicMock()
+        sp._edge_down_until = 0.0
+        sp._edge = mock.MagicMock(side_effect=AssertionError("Edge should not be called offline"))
+        sp._windows = mock.MagicMock(return_value="fake.wav")
+        out = sp._synthesize("hello", "us", False)
+        self.assertEqual(out, "fake.wav")
+        sp._edge.assert_not_called()
+        sp._windows.assert_called_once()
 
 
 if __name__ == "__main__":

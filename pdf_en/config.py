@@ -29,7 +29,8 @@ DEFAULTS: dict = {
     "selection": True,               # translate the selected text
     "all_apps": False,               # False = only KNOWN_VIEWERS + target_processes
     "target_processes": [],          # extra programs, e.g. "msedge.exe" for PDFs in Edge
-    "translator": "google",          # google | deepl | mymemory
+    "offline_mode": False,           # True = disable all network calls (local translator, IPA & Windows TTS)
+    "translator": "google",          # google | deepl | mymemory | offline
     "deepl_api_key": "",
     "tts_engine": "auto",            # auto (Edge, Windows when offline) | edge | windows
     "accent": "us",                  # default accent for "slow" and auto-speak (us | uk | extra)

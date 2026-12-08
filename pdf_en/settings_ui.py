@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
+import threading
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
 from . import desktop, winapi
 from .config import resolve_theme
+from .offline import OfflineEngine
 from .speech import (
     EDGE_VOICES_EXTRA,
     EDGE_VOICES_UK,
@@ -82,7 +84,8 @@ HOVER_CHOICES = (
 )
 
 TRANSLATOR_CHOICES = (
-    ("google", "Google Translate (bez klucza)"),
+    ("google", "Google Translate (online + fallback offline)"),
+    ("offline", "Offline (słownik + model lokalny)"),
     ("deepl", "DeepL (wymaga klucza API)"),
     ("mymemory", "MyMemory (zapasowy)"),
 )
@@ -93,16 +96,19 @@ SLOW_RATES = ("-20%", "-30%", "-40%", "-50%", "-60%")
 class SettingsWindow:
     """Modal-like settings & voice audition window that adapts to Light and Dark mode."""
 
-    def __init__(self, root: tk.Tk, cfg, speech, on_apply) -> None:
+    def __init__(self, root: tk.Tk, cfg, speech, on_apply, offline: OfflineEngine | None = None) -> None:
         self.root = root
         self.cfg = cfg
         self.speech = speech
         self.on_apply = on_apply
+        self.offline = offline if offline is not None else OfflineEngine()
         self.win: tk.Toplevel | None = None
         self._pos: tuple[int, int] | None = None
         self._vars: dict[str, tk.Variable] = {}
         self._win_voices: list[tuple[str, str]] = []
         self._status_label: tk.Label | None = None
+        self._offline_label: tk.Label | None = None
+        self._downloading_offline = False
 
     def show(self) -> None:
         if self.win is not None and self.win.winfo_exists():
@@ -156,6 +162,7 @@ class SettingsWindow:
             "accent": tk.StringVar(r, value=c.get("accent", "us")),
             "slow_rate": tk.StringVar(r, value=normalize_slow_rate(c.get("slow_rate", "-40%"))),
             "auto_speak": tk.BooleanVar(r, value=bool(c.get("auto_speak", False))),
+            "offline_mode": tk.BooleanVar(r, value=bool(c.get("offline_mode", False))),
             "translator": tk.StringVar(r, value=c.get("translator", "google")),
             "deepl_api_key": tk.StringVar(r, value=c.get("deepl_api_key", "")),
             "hover_mode": tk.StringVar(r, value=c.get("hover_mode", "auto")),
@@ -523,6 +530,34 @@ class SettingsWindow:
             t,
             f_body,
         )
+        row += 1
+        self._check(
+            parent,
+            "Tryb całkowicie offline (bez zapytań do sieci)",
+            self._vars["offline_mode"],
+            row,
+            t,
+            f_body,
+        )
+        row += 1
+
+        # Offline pack status + download button
+        tk.Frame(parent, bg=t["border"], height=1).grid(
+            row=row, column=0, columnspan=2, sticky="we", pady=(8, 8)
+        )
+        row += 1
+        self._label(parent, "Pakiet offline EN→PL:", row, t, f_body)
+        off_box = tk.Frame(parent, bg=t["card"])
+        off_box.grid(row=row, column=1, sticky="we", pady=2)
+        self._offline_label = tk.Label(
+            off_box, text=self._offline_status_text(), bg=t["card"], fg=t["muted"],
+            font=f_small, anchor="w",
+        )
+        self._offline_label.pack(side="left", fill="x", expand=True)
+        if not self.offline.status()["full_ready"]:
+            self._button(
+                off_box, "Pobierz (~81 MB)", t, self._download_offline, side="right", padx=(8, 0)
+            )
 
     # --- widget helpers --------------------------------------------------
     @staticmethod
@@ -692,6 +727,53 @@ class SettingsWindow:
         if self._status_label is not None and self._status_label.winfo_exists():
             self._status_label.configure(text=text)
 
+    def _offline_status_text(self) -> str:
+        st = self.offline.status()
+        if st["full_ready"]:
+            return "Zainstalowany ✓ (słownik + model)"
+        if st["dict_ready"]:
+            return "Częściowy (tylko słownik, brak modelu)"
+        if st["model_ready"]:
+            return "Częściowy (tylko model, brak słownika)"
+        return "Nie zainstalowany (~81 MB)"
+
+    def _download_offline(self) -> None:
+        if self._downloading_offline:
+            return
+        self._downloading_offline = True
+        self._set_status("Pobieranie pakietu offline…")
+
+        def progress(stage: str, done: int, total: int) -> None:
+            label = "słownika" if stage == "dict" else "modelu EN→PL"
+            if total > 0:
+                pct = min(100, int(done * 100 / total))
+                msg = f"Pobieranie {label}… {pct}%"
+            else:
+                msg = f"Pobieranie {label}… {done // (1024 * 1024)} MB"
+            self.root.after(0, lambda m=msg: self._set_status(m))
+
+        def job() -> None:
+            try:
+                self.offline.download_all(on_progress=progress)
+                self.root.after(0, self._on_offline_download_done)
+            except Exception as e:  # noqa: BLE001
+                log.exception("Offline pack download failed")
+                msg = str(e) or type(e).__name__
+                self.root.after(0, lambda m=msg: self._on_offline_download_error(m))
+
+        threading.Thread(target=job, daemon=True, name="offline-dl").start()
+
+    def _on_offline_download_done(self) -> None:
+        self._downloading_offline = False
+        if self._offline_label is not None and self._offline_label.winfo_exists():
+            self._offline_label.configure(text=self._offline_status_text())
+        self.refresh_theme()
+        self._set_status("Pakiet offline gotowy ✓")
+
+    def _on_offline_download_error(self, msg: str) -> None:
+        self._downloading_offline = False
+        self._set_status(f"Błąd pobierania: {msg}")
+
     def _save(self, close_after: bool) -> None:
         try:
             font_size = max(8, min(20, int(self._vars["font_size"].get())))
@@ -716,6 +798,7 @@ class SettingsWindow:
             "accent": self._vars["accent"].get(),
             "slow_rate": normalize_slow_rate(self._vars["slow_rate"].get()),
             "auto_speak": bool(self._vars["auto_speak"].get()),
+            "offline_mode": bool(self._vars["offline_mode"].get()),
             "translator": self._vars["translator"].get(),
             "deepl_api_key": self._vars["deepl_api_key"].get().strip(),
             "hover_mode": self._vars["hover_mode"].get(),

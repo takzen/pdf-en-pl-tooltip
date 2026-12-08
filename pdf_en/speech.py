@@ -232,6 +232,8 @@ class Speech:
         engine_override: str | None = None,
     ) -> str:
         engine = engine_override or self.cfg.get("tts_engine", "auto")
+        if engine_override is None and self.cfg.get("offline_mode"):
+            engine = "windows"
         with self._lock:
             edge_ready = time.monotonic() >= self._edge_down_until
         if engine == "edge" or (engine == "auto" and edge_ready):

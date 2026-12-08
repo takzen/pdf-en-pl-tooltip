@@ -1,11 +1,12 @@
-"""Usage: python -m pdf_en [--start | --stop | --shortcut] [--quiet]
+"""Usage: python -m pdf_en [--start | --stop | --shortcut | --download-offline] [--quiet]
 
 With no arguments it works as a toggle (this is what the desktop icon does):
 if the app is already running it is stopped, otherwise it is started.
-  --start     only start (do nothing if already running) - used for autostart
-  --stop      only stop the running instance
-  --shortcut  create/refresh the "PDF EN-PL" desktop shortcut
-  --quiet     no on/off message
+  --start             only start (do nothing if already running) - used for autostart
+  --stop              only stop the running instance
+  --shortcut          create/refresh the "PDF EN-PL" desktop shortcut
+  --download-offline  download the offline EN->PL dictionary and neural model (~81 MB)
+  --quiet             no on/off message
 """
 from __future__ import annotations
 
@@ -69,6 +70,7 @@ def main(argv: list[str] | None = None) -> None:
     g.add_argument("--start", action="store_true")
     g.add_argument("--stop", action="store_true")
     g.add_argument("--shortcut", action="store_true")
+    g.add_argument("--download-offline", action="store_true")
     p.add_argument("--quiet", action="store_true")
     args, _ = p.parse_known_args(argv)
 
@@ -79,6 +81,29 @@ def main(argv: list[str] | None = None) -> None:
         from .desktop import create_desktop_shortcut
 
         print(create_desktop_shortcut())
+        return
+
+    if args.download_offline:
+        from .offline import OfflineEngine
+
+        eng = OfflineEngine()
+        if eng.status()["full_ready"]:
+            print("Offline EN->PL dictionary and neural model are already installed.")
+            return
+        last = {"stage": "", "pct": -1}
+
+        def progress(stage: str, done: int, total: int) -> None:
+            pct = int(done * 100 / total) if total > 0 else -1
+            if stage != last["stage"] or (pct >= 0 and pct - last["pct"] >= 10):
+                last["stage"], last["pct"] = stage, pct
+                label = "WikDict EN->PL dictionary" if stage == "dict" else "EN->PL neural model"
+                if pct >= 0:
+                    print(f"Downloading {label}: {pct}%", flush=True)
+                else:
+                    print(f"Downloading {label}: {done // (1024 * 1024)} MB", flush=True)
+
+        st = eng.download_all(on_progress=progress)
+        print(f"Offline pack ready: dictionary={st['dict_ready']}, model={st['model_ready']}")
         return
 
     if winapi.instance_running(MUTEX_NAME):

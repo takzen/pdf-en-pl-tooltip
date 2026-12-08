@@ -1,6 +1,6 @@
 [project]
 name = "pdf-en"
-version = "1.1.1"
+version = "1.2.0"
 description = "Instant English-to-Polish translation, IPA transcription and pronunciation for text in PDF viewers."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,6 +18,9 @@ dependencies = [
     "winrt-Windows.Media.Ocr",
     "winrt-Windows.Media.SpeechSynthesis",
     "winrt-Windows.Storage.Streams",
+    "ctranslate2>=4.9.2",
+    "sentencepiece>=0.2.3",
+    "sacremoses>=0.2.0",
 ]
 
 [project.scripts]
