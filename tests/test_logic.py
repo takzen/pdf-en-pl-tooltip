@@ -28,6 +28,7 @@ from pdf_en.speech import (  # noqa: E402
     EDGE_VOICES_UK,
     EDGE_VOICES_US,
     Speech,
+    edge_voice_gender,
     extra_accent_label,
     normalize_slow_rate,
     slow_rate_to_win_multiplier,
@@ -409,12 +410,48 @@ class OfflineEngineTest(unittest.TestCase):
         sp.cfg = cfg
         sp._lock = mock.MagicMock()
         sp._edge_down_until = 0.0
+        sp._edge_fail_streak = 0
         sp._edge = mock.MagicMock(side_effect=AssertionError("Edge should not be called offline"))
         sp._windows = mock.MagicMock(return_value="fake.wav")
         out = sp._synthesize("hello", "us", False)
         self.assertEqual(out, "fake.wav")
         sp._edge.assert_not_called()
         sp._windows.assert_called_once()
+
+    def test_speech_single_timeout_does_not_lock_out_edge(self):
+        import threading
+
+        cfg = TargetTest._Cfg(offline_mode=False, tts_engine="auto")
+        sp = Speech.__new__(Speech)
+        sp.cfg = cfg
+        sp._lock = threading.Lock()
+        sp._edge_down_until = 0.0
+        sp._edge_fail_streak = 0
+        sp._windows = mock.MagicMock(return_value="win.wav")
+
+        # 1st transient timeout: falls back once, does NOT activate backoff
+        sp._edge = mock.MagicMock(side_effect=TimeoutError())
+        self.assertEqual(sp._synthesize("hello", "us", False), "win.wav")
+        self.assertEqual(sp._edge_down_until, 0.0)
+
+        # Next click still tries Edge and succeeds, resetting the streak
+        sp._edge = mock.MagicMock(return_value="edge.mp3")
+        self.assertEqual(sp._synthesize("world", "uk", False), "edge.mp3")
+        self.assertEqual(sp._edge_fail_streak, 0)
+
+        # Two consecutive timeouts DO activate short backoff
+        sp._edge = mock.MagicMock(side_effect=TimeoutError())
+        sp._synthesize("a", "us", False)
+        sp._synthesize("b", "us", False)
+        self.assertGreater(sp._edge_down_until, 0.0)
+
+    def test_edge_voice_gender_catalog(self):
+        self.assertEqual(edge_voice_gender("en-US-AriaNeural"), "female")
+        self.assertEqual(edge_voice_gender("en-GB-SoniaNeural"), "female")
+        self.assertEqual(edge_voice_gender("en-AU-NatashaNeural"), "female")
+        self.assertEqual(edge_voice_gender("en-US-AndrewNeural"), "male")
+        self.assertEqual(edge_voice_gender("en-GB-RyanNeural"), "male")
+        self.assertIsNone(edge_voice_gender(""))
 
 
 if __name__ == "__main__":

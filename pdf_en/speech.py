@@ -23,8 +23,8 @@ _mci.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_voi
 _mci.restype = ctypes.c_uint
 
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "pdf_en_audio")
-EDGE_TIMEOUT = 6.0      # s; after that we give up and use the Windows voice
-EDGE_BACKOFF = 120.0    # s; after an Edge failure, go straight to Windows for this long
+EDGE_TIMEOUT = 10.0     # s; enough for connect + 1 fast retry before falling back
+EDGE_BACKOFF = 25.0     # s; short backoff after offline/network errors or repeated failures
 
 EDGE_VOICES_US: tuple[tuple[str, str], ...] = (
     ("en-US-AriaNeural", "Aria (kobieta, US)"),
@@ -97,6 +97,19 @@ def voice_short_name(voice: str | None) -> str:
     return name
 
 
+_VOICE_GENDER: dict[str, str] = {
+    val: ("female" if "kobieta" in lbl.lower() else "male")
+    for val, lbl in (EDGE_VOICES_US + EDGE_VOICES_UK + EDGE_VOICES_EXTRA)
+    if val
+}
+
+
+def edge_voice_gender(voice: str | None) -> str | None:
+    if not voice:
+        return None
+    return _VOICE_GENDER.get(voice)
+
+
 def list_windows_voices() -> list[tuple[str, str]]:
     """Returns installed English Windows voices as [(display_name, language), ...]."""
     try:
@@ -130,6 +143,8 @@ class Speech:
         self._path_locks: dict[str, threading.Lock] = {}
         self._synth_count = 0
         self._edge_down_until = 0.0
+        self._edge_fail_streak = 0
+        self._prefetch_seq = 0
         self._open = False
         threading.Thread(target=self._loop, daemon=True, name="speech").start()
 
@@ -174,18 +189,36 @@ class Speech:
     def reset_backoff(self) -> None:
         with self._lock:
             self._edge_down_until = 0.0
+            self._edge_fail_streak = 0
 
     def prefetch(self, text: str) -> None:
-        """Generates the default-accent pronunciation in the background, without playing it."""
+        """Generates the default-accent Edge pronunciation in the background, without playing it.
+        Only the latest hovered/selected text is prefetched, and a background prefetch failure
+        never triggers global Edge backoff or Windows fallback synthesis."""
+        if self.cfg.get("offline_mode"):
+            return
+        engine = self.cfg.get("tts_engine", "auto")
+        if engine == "windows":
+            return
         accent = self.cfg.get("accent", "us")
         if accent == "extra" and not self.cfg.get("voice_extra"):
             accent = "us"
+        with self._lock:
+            if time.monotonic() < self._edge_down_until:
+                return
+            self._prefetch_seq += 1
+            seq = self._prefetch_seq
 
         def job():
+            with self._lock:
+                if seq != self._prefetch_seq or time.monotonic() < self._edge_down_until:
+                    return
             try:
-                self._synthesize(text, accent, False)
+                self._edge(text, accent, False)
+                with self._lock:
+                    self._edge_fail_streak = 0
             except Exception as e:  # noqa: BLE001
-                log.debug("prefetch: %s", e)
+                log.debug("prefetch skipped (%s): %s", type(e).__name__, e)
 
         self._prefetch_pool.submit(job)
 
@@ -238,12 +271,21 @@ class Speech:
             edge_ready = time.monotonic() >= self._edge_down_until
         if engine == "edge" or (engine == "auto" and edge_ready):
             try:
-                return self._edge(text, accent, slow, voice_override=voice_override)
+                path = self._edge(text, accent, slow, voice_override=voice_override)
+                with self._lock:
+                    self._edge_fail_streak = 0
+                    self._edge_down_until = 0.0
+                return path
             except Exception as e:  # noqa: BLE001
                 if engine == "edge":
                     raise
+                # Only trigger short backoff on hard network errors or consecutive failures,
+                # never lock Edge out for minutes on a single transient timeout.
+                is_net_err = isinstance(e, OSError) and not isinstance(e, TimeoutError)
                 with self._lock:
-                    self._edge_down_until = time.monotonic() + EDGE_BACKOFF
+                    self._edge_fail_streak += 1
+                    if is_net_err or self._edge_fail_streak >= 2:
+                        self._edge_down_until = time.monotonic() + EDGE_BACKOFF
                 log.warning("Edge TTS unavailable (%r) - using the Windows voice", e)
         win_override = voice_override if engine == "windows" else None
         return self._windows(text, accent, slow, voice_override=win_override)
@@ -270,8 +312,16 @@ class Speech:
                 return path
             tmp = f"{path}.{threading.get_ident()}.part"
             try:
-                asyncio.run(asyncio.wait_for(
-                    edge_tts.Communicate(text, voice, rate=rate).save(tmp), EDGE_TIMEOUT))
+                comm = edge_tts.Communicate(
+                    text,
+                    voice,
+                    rate=rate,
+                    connect_timeout=5,
+                    receive_timeout=int(EDGE_TIMEOUT),
+                    max_retries=1,
+                    retry_delay=0.5,
+                )
+                asyncio.run(asyncio.wait_for(comm.save(tmp), EDGE_TIMEOUT))
                 if not os.path.exists(tmp) or os.path.getsize(tmp) == 0:
                     raise RuntimeError("Edge TTS returned empty audio")
                 os.replace(tmp, path)
@@ -300,8 +350,18 @@ class Speech:
         voice = next((v for v in cand if pref and pref in v.display_name.lower()), None)
         if voice is None and pref:
             voice = next((v for v in voices if v.language.startswith("en") and pref in v.display_name.lower()), None)
+        if voice is None and not pref:
+            # Auto Windows voice: match the gender of the selected Edge voice if available
+            # (e.g. Microsoft Zira for female voices instead of defaulting to Microsoft David).
+            want_gender = edge_voice_gender(self._resolve_edge_voice(accent, None))
+            if want_gender is not None:
+                from winrt.windows.media.speechsynthesis import VoiceGender
+
+                target_g = VoiceGender.FEMALE if want_gender == "female" else VoiceGender.MALE
+                voice = next((v for v in cand if getattr(v, "gender", None) == target_g), None)
         if voice is None:
             voice = cand[0]
+        log.debug("Windows TTS voice selected: %s (%s)", voice.display_name, voice.language)
         rate = slow_rate_to_win_multiplier(self.cfg.get("slow_rate", "-40%")) if slow else 1.0
         path = _cache_path("win", voice.display_name, f"{rate:.2f}", text, ext="wav")
         if _valid_cached(path):

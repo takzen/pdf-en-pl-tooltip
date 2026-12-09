@@ -477,9 +477,11 @@ class Tray:
                     log.exception("Could not open %s", path)
             return f
 
-        win_voice_items = [radio("Automatyczny (domyślny)", "windows_voice", "")]
+        win_voice_items = [radio("Automatyczny (domyślny)", "windows_voice", "",
+                                 post="settings_applied")]
         for name, lang in list_windows_voices():
-            win_voice_items.append(radio(f"{name} ({lang})", "windows_voice", name))
+            win_voice_items.append(radio(f"{name} ({lang})", "windows_voice", name,
+                                         post="settings_applied"))
 
         menu = Menu(
             Item("Włączony", toggle("enabled", post="enabled_changed"),
@@ -493,21 +495,27 @@ class Tray:
             Item("Tłumacz zaznaczony tekst", toggle("selection"),
                  checked=lambda i: cfg.get("selection")),
             Item("Wymowa i głosy", Menu(
-                radio("Automatycznie (Edge online, Windows offline)", "tts_engine", "auto"),
-                radio("Tylko Edge (neuralny, online)", "tts_engine", "edge"),
-                radio("Tylko głos Windows (offline)", "tts_engine", "windows"),
+                radio("Automatycznie (Edge online, Windows offline)", "tts_engine", "auto",
+                      post="settings_applied"),
+                radio("Tylko Edge (neuralny, online)", "tts_engine", "edge",
+                      post="settings_applied"),
+                radio("Tylko głos Windows (offline)", "tts_engine", "windows",
+                      post="settings_applied"),
                 Menu.SEPARATOR,
                 Item("Głos US (Edge)", Menu(*(
-                    radio(lbl, "voice_us", val) for val, lbl in EDGE_VOICES_US))),
+                    radio(lbl, "voice_us", val, post="settings_applied")
+                    for val, lbl in EDGE_VOICES_US))),
                 Item("Głos UK (Edge)", Menu(*(
-                    radio(lbl, "voice_uk", val) for val, lbl in EDGE_VOICES_UK))),
+                    radio(lbl, "voice_uk", val, post="settings_applied")
+                    for val, lbl in EDGE_VOICES_UK))),
                 Item("Dodatkowy głos (Edge)", Menu(*(
-                    radio(lbl, "voice_extra", val) for val, lbl in EDGE_VOICES_EXTRA))),
+                    radio(lbl, "voice_extra", val, post="settings_applied")
+                    for val, lbl in EDGE_VOICES_EXTRA))),
                 Item("Głos Windows (offline)", Menu(*win_voice_items)),
                 Menu.SEPARATOR,
-                radio("Wolno: akcent amerykański (US)", "accent", "us"),
-                radio("Wolno: akcent brytyjski (UK)", "accent", "uk"),
-                radio("Wolno: dodatkowy głos", "accent", "extra"),
+                radio("Wolno: akcent amerykański (US)", "accent", "us", post="settings_applied"),
+                radio("Wolno: akcent brytyjski (UK)", "accent", "uk", post="settings_applied"),
+                radio("Wolno: dodatkowy głos", "accent", "extra", post="settings_applied"),
                 Menu.SEPARATOR,
                 Item("Czytaj automatycznie", toggle("auto_speak"),
                      checked=lambda i: cfg.get("auto_speak")))),
